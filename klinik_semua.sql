@@ -1204,11 +1204,14 @@ COMMIT;
 
 
 -- ============================================================================
--- 03_query.sql | Oracle (APEX) | Q1-Q5 (wajib) + S1-S34 (tambahan) = 39 query subquery
--- CATATAN: komentar analisis di bawah adalah DRAFT. Tulis ulang dengan kata-kata sendiri.
--- Catatan teknis: jangan memakai titik koma atau tanda ampersand di dalam komentar,
--- karena parser SQL Scripts APEX memecah pernyataan pada titik koma.
--- Jalankan per query di SQL Commands agar hasilnya bisa disalin ke output/Qn.txt
+-- 03_query.sql | Oracle | Q1-Q5 (wajib) + S1-S34 (tambahan) subquery
+-- Cara menjalankan: gunakan RUN SCRIPT (F5 di SQL Developer, SQL Scripts di APEX).
+-- Setiap statement di bawah dipisah titik koma dan diberi label sendiri (misal S19a, S19b),
+-- jadi jika dijalankan satu per satu di mode Run Statement tidak lagi muncul ORA-03405.
+-- Pengecualian: S28 memakai blok PL/SQL dan DDL, jalankan sebagai script.
+-- Catatan teknis: jangan menulis titik koma atau tanda ampersand di dalam komentar,
+-- karena parser SQL Scripts memecah pernyataan pada titik koma.
+-- Hasil eksekusi tiap query disimpan di folder "output query".
 -- ============================================================================
 
 
@@ -1232,7 +1235,10 @@ WHERE  d.gaji > (SELECT AVG(gaji) FROM dokter)
 ORDER  BY d.gaji DESC, d.id_dokter
 FETCH FIRST 10 ROWS ONLY;
 
--- Q1 (pemeriksaan TC-03): jumlah baris Q1 penuh harus sama dengan hitung manual (join ke AVG)
+
+-- Q1b (pemeriksaan TC-03)
+-- Kebutuhan  : membuktikan jumlah baris Q1 penuh sama dengan hitung manual lewat join ke nilai rata-rata.
+-- Hasil yang diharapkan: kolom jumlah_q1 sama dengan jumlah_manual.
 
 SELECT (SELECT COUNT(*) FROM dokter WHERE gaji > (SELECT AVG(gaji) FROM dokter)) AS jumlah_q1,
        (SELECT COUNT(*) FROM dokter d JOIN (SELECT AVG(gaji) AS rata FROM dokter) r ON d.gaji > r.rata) AS jumlah_manual
@@ -1253,7 +1259,7 @@ FROM   dual;
 SELECT d.id_dokter, d.nama, d.id_poli, d.gaji
 FROM   dokter d
 WHERE  d.gaji > ALL (SELECT gaji FROM dokter WHERE id_poli = 'P02')
-ORDER  BY d.gaji DESC;
+ORDER  BY d.gaji DESC, d.id_dokter;
 
 
 -- Q3
@@ -1424,7 +1430,7 @@ FETCH FIRST 10 ROWS ONLY;
 -- Teknik     : multiple-row subquery dengan IN (semi-join), setiap pasien muncul sekali.
 -- Alternatif : JOIN dengan DISTINCT, atau EXISTS.
 -- Performa   : subquery independen, dievaluasi sekali. Indeks kunjungan(id_dokter) membantu.
--- Hasil yang diharapkan: [isi setelah dijalankan]
+-- Hasil yang diharapkan: daftar pasien unik yang pernah ke P03, tanpa duplikat. Angka pasti lihat folder output query.
 
 SELECT ps.id_rmedis, ps.nama_depan || ' ' || ps.nama_belakang AS pasien
 FROM   pasien ps
@@ -1589,7 +1595,7 @@ FETCH FIRST 10 ROWS ONLY;
 -- Teknik     : subquery di HAVING dengan AVG(COUNT(*)). Pasien tanpa kunjungan tidak masuk rata-rata.
 -- Alternatif : inline view yang menghitung kunjungan per pasien lalu AVG di luar.
 -- Performa   : dua kali agregasi atas tabel kunjungan (150 baris).
--- Hasil yang diharapkan: [isi setelah dijalankan]
+-- Hasil yang diharapkan: pasien dengan jumlah kunjungan di atas rata-rata, urut menurun. Angka pasti lihat folder output query.
 
 SELECT ps.id_rmedis,
        ps.nama_depan || ' ' || ps.nama_belakang AS pasien,
@@ -1657,7 +1663,7 @@ ORDER  BY p.id_poli;
 -- Teknik     : correlated subquery dengan EXISTS, berhenti begitu menemukan satu baris cocok.
 -- Alternatif : IN dengan subquery daftar id_dokter, atau JOIN dengan DISTINCT.
 -- Performa   : dievaluasi per dokter (100 kali), indeks kunjungan(id_dokter) membantu.
--- Hasil yang diharapkan: [isi setelah dijalankan]
+-- Hasil yang diharapkan: daftar dokter manual yang pernah meresepkan obat berharga di atas 20.000. Angka pasti lihat folder output query.
 
 SELECT d.id_dokter, d.nama
 FROM   dokter d
@@ -1672,9 +1678,9 @@ WHERE  d.id_dokter BETWEEN 'D001' AND 'D100'
 ORDER  BY d.id_dokter;
 
 
--- S19
--- Kebutuhan  : kunjungan yang tidak punya pembayaran dan yang tidak punya resep.
--- Dekomposisi: (1) NOT EXISTS ke pembayaran, (2) NOT EXISTS ke resep, (3) daftar 10 kunjungan tanpa pembayaran.
+-- S19a
+-- Kebutuhan  : jumlah kunjungan yang tidak punya pembayaran dan yang tidak punya resep.
+-- Dekomposisi: (1) NOT EXISTS ke pembayaran, (2) NOT EXISTS ke resep, digabung UNION ALL.
 -- Teknik     : correlated subquery dengan NOT EXISTS (anti-join), mengaudit relasi 1:0..1 kunjungan-pembayaran.
 -- Alternatif : LEFT JOIN ... IS NULL, atau NOT IN karena kolom NOT NULL.
 -- Performa   : UNIQUE pada pembayaran.id_kunjungan sudah berindeks sehingga pencarian cepat.
@@ -1687,6 +1693,15 @@ UNION ALL
 SELECT 'Kunjungan tanpa resep', COUNT(*)
 FROM   kunjungan k
 WHERE  NOT EXISTS (SELECT 1 FROM resep r WHERE r.id_kunjungan = k.id_kunjungan);
+
+
+-- S19b
+-- Kebutuhan  : 10 kunjungan tertua yang belum tercatat pembayarannya.
+-- Dekomposisi: NOT EXISTS ke pembayaran, urutkan menurut tanggal lalu id.
+-- Teknik     : correlated subquery dengan NOT EXISTS.
+-- Alternatif : LEFT JOIN ... IS NULL.
+-- Performa   : sama dengan S19a.
+-- Hasil yang diharapkan: 10 baris kunjungan tanpa pembayaran.
 
 SELECT k.id_kunjungan, k.tgl_kunjungan, k.id_dokter
 FROM   kunjungan k
@@ -1725,7 +1740,7 @@ ORDER  BY ps.id_rmedis;
 -- Teknik     : correlated subquery dengan NOT EXISTS, tahan terhadap NULL.
 -- Alternatif : NOT IN (aman karena detail_resep.id_obat NOT NULL) atau LEFT JOIN ... IS NULL.
 -- Performa   : PK komposit detail_resep (id_obat, id_resep) melayani pencarian lewat id_obat.
--- Hasil yang diharapkan: [isi setelah dijalankan]
+-- Hasil yang diharapkan: daftar obat yang tidak pernah muncul di detail_resep. Angka pasti lihat folder output query.
 
 SELECT o.id_obat, o.nama_obat, o.harga
 FROM   obat o
@@ -1806,7 +1821,7 @@ ORDER  BY total DESC;
 -- Teknik     : WITH berantai, CTE kedua merujuk CTE pertama. Harga memakai harga obat saat ini (tidak ada harga historis).
 -- Alternatif : inline view bersarang, tetapi lebih sulit dibaca.
 -- Performa   : CTE biaya_obat dipakai dua kali, optimizer dapat mematerialkannya.
--- Hasil yang diharapkan: [isi setelah dijalankan]
+-- Hasil yang diharapkan: sampai 10 kunjungan dengan total obat di atas rata-rata. Angka pasti lihat folder output query.
 
 WITH biaya_obat AS (
   SELECT r.id_kunjungan, SUM(dr.jumlah * o.harga) AS total_obat
@@ -1830,8 +1845,7 @@ FETCH FIRST 10 ROWS ONLY;
 -- Teknik     : subquery factoring rekursif, bagian jangkar 1 Agustus 2026 dan bagian rekursif ADD_MONTHS.
 -- Alternatif : CONNECT BY LEVEL pada dual.
 -- Performa   : deret hanya 5 baris, rekap bulanan satu kali GROUP BY.
--- Hasil yang diharapkan: Agustus = 0 dan jumlah empat bulan lain
-
+-- Hasil yang diharapkan: Agustus = 0 dan jumlah empat bulan lain (September sampai Desember) = 150 (TC-13).
 
 WITH bulan (awal_bulan) AS (
   SELECT DATE '2026-08-01' FROM dual
@@ -1877,7 +1891,7 @@ ORDER  BY t.pasien, x.tgl_kunjungan DESC;
 -- H. Subquery dalam DML
 -- ---------------------------------------------------------------------------
 
--- S28
+-- S28 (jalankan sebagai SCRIPT karena berisi blok PL/SQL dan DDL)
 -- Kebutuhan  : mengisi dan membersihkan tabel rekap dokter memakai subquery, tanpa menyentuh data utama.
 -- Dekomposisi: (1) hapus tabel kerja lama, (2) CREATE TABLE AS SELECT, (3) UPDATE dua kolom dari satu subquery berkorelasi,
 --              (4) DELETE dokter tanpa kunjungan dengan NOT IN, (5) cek hasil, (6) hapus tabel kerja.
@@ -1918,13 +1932,13 @@ DROP TABLE dokter_rekap PURGE;
 -- I. Subquery dengan operator himpunan dan bersarang
 -- ---------------------------------------------------------------------------
 
--- S29
--- Kebutuhan  : (a) pasien yang pernah ke P03 tetapi tidak pernah ke P01, (b) pasien yang pernah ke P01 dan P02.
--- Dekomposisi: subquery berisi dua himpunan id_rmedis yang digabung MINUS atau INTERSECT, hasilnya dipakai sebagai daftar IN.
--- Teknik     : operator himpunan di dalam subquery. Keduanya otomatis membuang duplikat.
--- Alternatif : NOT EXISTS untuk (a), dua EXISTS untuk (b).
+-- S29a
+-- Kebutuhan  : pasien yang pernah ke P03 tetapi tidak pernah ke P01.
+-- Dekomposisi: subquery berisi dua himpunan id_rmedis yang digabung MINUS, hasilnya dipakai sebagai daftar IN.
+-- Teknik     : operator himpunan di dalam subquery. MINUS otomatis membuang duplikat.
+-- Alternatif : NOT EXISTS untuk bagian tidak pernah ke P01.
 -- Performa   : tiap cabang membaca join kunjungan-dokter, tabel kecil.
--- Hasil yang diharapkan: bagian (b) mungkin kosong bila pasien dewasa dan anak tidak pernah tumpang tindih.
+-- Hasil yang diharapkan: pasien yang hanya ke P03 dan tidak ke P01. Angka pasti lihat folder output query.
 
 SELECT ps.id_rmedis, ps.nama_depan || ' ' || ps.nama_belakang AS pasien
 FROM   pasien ps
@@ -1934,6 +1948,15 @@ WHERE  ps.id_rmedis IN (SELECT k.id_rmedis FROM kunjungan k
                         SELECT k.id_rmedis FROM kunjungan k
                         JOIN dokter d ON d.id_dokter = k.id_dokter WHERE d.id_poli = 'P01')
 ORDER  BY ps.id_rmedis;
+
+
+-- S29b
+-- Kebutuhan  : pasien yang pernah ke P01 dan juga ke P02.
+-- Dekomposisi: dua himpunan id_rmedis yang digabung INTERSECT, hasilnya dipakai sebagai daftar IN.
+-- Teknik     : INTERSECT di dalam subquery, otomatis membuang duplikat.
+-- Alternatif : dua EXISTS.
+-- Performa   : tiap cabang membaca join kunjungan-dokter, tabel kecil.
+-- Hasil yang diharapkan: mungkin kosong bila pasien dewasa dan anak tidak pernah tumpang tindih.
 
 SELECT ps.id_rmedis, ps.nama_depan || ' ' || ps.nama_belakang AS pasien
 FROM   pasien ps
@@ -1952,7 +1975,7 @@ ORDER  BY ps.id_rmedis;
 --              (di klausa WHERE, ORDER BY hanya sah bila disertai pembatas baris, jika tidak muncul ORA-00907).
 -- Alternatif : rantai JOIN dengan filter id_rmedis dari subquery.
 -- Performa   : setiap tingkat independen, dievaluasi sekali.
--- Hasil yang diharapkan: [isi setelah dijalankan]
+-- Hasil yang diharapkan: daftar obat dari resep pasien tersering berkunjung. Angka pasti lihat folder output query.
 
 SELECT o.id_obat, o.nama_obat
 FROM   obat o
@@ -1992,18 +2015,27 @@ ORDER  BY (SELECT COUNT(*) FROM kunjungan k WHERE k.id_dokter = d.id_dokter) DES
 FETCH FIRST 5 ROWS ONLY;
 
 
--- S32
--- Kebutuhan  : membuktikan subquery skalar yang kosong menghasilkan NULL (bukan galat), lalu dipakai pada laporan per poli.
--- Dekomposisi: (1) subquery untuk poli P99 yang tidak ada, dibungkus NVL dan NVL2, (2) tanggal kunjungan terakhir per poli.
+-- S32a
+-- Kebutuhan  : membuktikan subquery skalar yang kosong menghasilkan NULL (bukan galat).
+-- Dekomposisi: subquery untuk poli P99 yang tidak ada, dibungkus NVL dan NVL2.
 -- Teknik     : subquery skalar kosong menjadi NULL, berbeda dengan subquery yang mengembalikan lebih dari satu baris (ORA-01427).
--- Alternatif : LEFT JOIN dengan MAX(tgl_kunjungan) dan GROUP BY.
--- Performa   : subquery dievaluasi per poli (6 baris).
--- Hasil yang diharapkan: P05 dan P06 tampil belum ada kunjungan, P01-P04 menampilkan tanggal.
+-- Alternatif : LEFT JOIN dengan MAX dan GROUP BY.
+-- Performa   : subquery sederhana pada tabel kecil.
+-- Hasil yang diharapkan: poli_p99 kosong (NULL), dengan_nvl berisi (tidak ada), poli_p01 berisi ada.
 
 SELECT (SELECT nama_poli FROM poliklinik WHERE id_poli = 'P99')                    AS poli_p99,
        NVL((SELECT nama_poli FROM poliklinik WHERE id_poli = 'P99'), '(tidak ada)') AS dengan_nvl,
        NVL2((SELECT nama_poli FROM poliklinik WHERE id_poli = 'P01'), 'ada', 'tidak ada') AS poli_p01
 FROM   dual;
+
+
+-- S32b
+-- Kebutuhan  : tanggal kunjungan terakhir tiap poli, poli tanpa kunjungan diberi keterangan.
+-- Dekomposisi: subquery skalar berkorelasi mencari MAX tanggal, dibungkus NVL dan TO_CHAR.
+-- Teknik     : subquery skalar berkorelasi di SELECT.
+-- Alternatif : LEFT JOIN dengan MAX(tgl_kunjungan) dan GROUP BY.
+-- Performa   : subquery dievaluasi per poli (6 baris).
+-- Hasil yang diharapkan: P05 dan P06 tampil belum ada kunjungan, P01-P04 menampilkan tanggal.
 
 SELECT p.id_poli, p.nama_poli,
        NVL(TO_CHAR((SELECT MAX(k.tgl_kunjungan)
@@ -2020,7 +2052,7 @@ ORDER  BY p.id_poli;
 -- Teknik     : ORDER BY dan FETCH FIRST di dalam inline view sehingga pemotongan terjadi sebelum join.
 -- Alternatif : JOIN dulu lalu agregasi, tetapi memproses lebih banyak baris sebelum dipotong.
 -- Performa   : satu kali agregasi atas detail_resep (sekitar 223 baris).
--- Hasil yang diharapkan: 5 baris, [isi setelah dijalankan]
+-- Hasil yang diharapkan: 5 baris obat dengan total jumlah terbanyak. Angka pasti lihat folder output query.
 
 SELECT o.nama_obat, t.total_jumlah, t.kali_diresepkan
 FROM  (SELECT dr.id_obat,
@@ -2047,7 +2079,6 @@ FROM   dokter d
 WHERE  d.gaji > (SELECT MEDIAN(d2.gaji) FROM dokter d2 WHERE d2.id_poli = d.id_poli)
 GROUP  BY d.id_poli
 ORDER  BY d.id_poli;
-
 
 -- 04_view.sql | Oracle (APEX) | Jalankan SETELAH 01_ddl.sql dan 02_dml.sql
 -- Catatan: jangan memakai titik koma atau ampersand di dalam komentar (parser SQL Scripts APEX).
@@ -2161,46 +2192,132 @@ END;
 /
 
 
--- 06_indeks.sql | Oracle: EXPLAIN PLAN + DBMS_XPLAN.DISPLAY. [analisis = DRAFT, lengkapi dengan rencana asli]
+-- ============================================================================
+-- 06_indeks.sql | Oracle | Indeks B-tree dan komposit, EXPLAIN PLAN sebelum dan sesudah
+-- Jalankan sebagai SCRIPT (F5). Berkas ini idempotent: indeks lama dihapus dulu.
+-- Catatan teknis: jangan menulis titik koma di dalam komentar (parser SQL Scripts).
+-- ============================================================================
+
+-- LANGKAH 1. Bersihkan kondisi lama, lalu kumpulkan statistik dengan histogram pada gaji dan id_poli.
+-- Histogram penting: tanpa histogram, optimizer mengira gaji tersebar merata antara minimum dan maksimum
+-- sehingga predikat gaji >= 20 juta tampak mengembalikan banyak baris, padahal hanya 1 baris yang cocok.
 BEGIN
-  BEGIN EXECUTE IMMEDIATE 'DROP INDEX idx_dokter_poli_gaji'; EXCEPTION WHEN OTHERS THEN NULL; END;
+  BEGIN EXECUTE IMMEDIATE 'DROP INDEX idx_dokter_poli_gaji';    EXCEPTION WHEN OTHERS THEN NULL; END;
   BEGIN EXECUTE IMMEDIATE 'DROP INDEX idx_kunjungan_id_dokter'; EXCEPTION WHEN OTHERS THEN NULL; END;
-  DBMS_STATS.GATHER_TABLE_STATS(SYS_CONTEXT('USERENV','CURRENT_SCHEMA'), 'DOKTER');
-  DBMS_STATS.GATHER_TABLE_STATS(SYS_CONTEXT('USERENV','CURRENT_SCHEMA'), 'KUNJUNGAN');
+  DBMS_STATS.GATHER_TABLE_STATS(
+    ownname    => SYS_CONTEXT('USERENV','CURRENT_SCHEMA'),
+    tabname    => 'DOKTER',
+    method_opt => 'FOR COLUMNS SIZE 254 GAJI ID_POLI',
+    cascade    => TRUE);
+  DBMS_STATS.GATHER_TABLE_STATS(
+    ownname => SYS_CONTEXT('USERENV','CURRENT_SCHEMA'),
+    tabname => 'KUNJUNGAN',
+    cascade => TRUE);
 END;
 /
 
--- Predikat selektif (turunan Q1/Q4): dokter P01 bergaji >= 20 juta (sekitar 1 dari ~10.000 baris)
--- SEBELUM indeks
-EXPLAIN PLAN FOR
-SELECT id_dokter, nama, gaji FROM dokter WHERE id_poli = 'P01' AND gaji >= 20000000;
-SELECT plan_table_output FROM TABLE(DBMS_XPLAN.DISPLAY);
-/* [SALIN RENCANA ASLI] Diharapkan: TABLE ACCESS FULL DOKTER (id_poli bukan kolom PK, tidak ada indeks yang cocok) */
+DELETE FROM plan_table WHERE statement_id IN ('SEBELUM', 'SESUDAH', 'Q5_SESUDAH');
 
-CREATE INDEX idx_dokter_poli_gaji   ON dokter (id_poli, gaji);
--- indeks komposit B-tree
+
+-- LANGKAH 2. Rencana eksekusi SEBELUM indeks.
+-- Kebutuhan  : mencari dokter P01 dengan gaji minimal 20 juta (turunan Q1, Q2, Q4 dengan predikat sangat selektif).
+-- Teknik     : EXPLAIN PLAN lalu DBMS_XPLAN.DISPLAY. Dari 10.100 dokter hanya 1 baris yang cocok (D004).
+-- Performa   : tanpa indeks pada id_poli atau gaji, satu-satunya jalan adalah membaca seluruh tabel.
+-- Hasil yang diharapkan: TABLE ACCESS FULL DOKTER.
+
+EXPLAIN PLAN SET STATEMENT_ID = 'SEBELUM' FOR
+SELECT id_dokter, nama, gaji FROM dokter WHERE id_poli = 'P01' AND gaji >= 20000000;
+
+SELECT plan_table_output FROM TABLE(DBMS_XPLAN.DISPLAY('PLAN_TABLE', 'SEBELUM', 'TYPICAL'));
+
+/* TEMPEL KELUARAN ASLI RENCANA SEBELUM DI BAWAH INI (operasi, Cost, Rows, Bytes)
+   ...
+*/
+
+
+-- LANGKAH 3. Buat indeks.
+-- idx_dokter_poli_gaji    : B-tree komposit. Kolom kesamaan (id_poli) di depan, kolom rentang (gaji) di belakang.
+-- idx_kunjungan_id_dokter : B-tree untuk kolom FK. Oracle tidak membuat indeks otomatis untuk FK.
+CREATE INDEX idx_dokter_poli_gaji ON dokter (id_poli, gaji);
+
 CREATE INDEX idx_kunjungan_id_dokter ON kunjungan (id_dokter);
--- B-tree untuk FK/join/Q3/Q5
-BEGIN DBMS_STATS.GATHER_TABLE_STATS(SYS_CONTEXT('USERENV','CURRENT_SCHEMA'), 'DOKTER'); END;
+
+BEGIN
+  DBMS_STATS.GATHER_TABLE_STATS(
+    ownname    => SYS_CONTEXT('USERENV','CURRENT_SCHEMA'),
+    tabname    => 'DOKTER',
+    method_opt => 'FOR COLUMNS SIZE 254 GAJI ID_POLI',
+    cascade    => TRUE);
+  DBMS_STATS.GATHER_TABLE_STATS(
+    ownname => SYS_CONTEXT('USERENV','CURRENT_SCHEMA'),
+    tabname => 'KUNJUNGAN',
+    cascade => TRUE);
+END;
 /
 
--- SESUDAH indeks
-EXPLAIN PLAN FOR
+
+-- LANGKAH 4. Rencana eksekusi SESUDAH indeks (query yang sama persis).
+-- Hasil yang diharapkan: INDEX RANGE SCAN IDX_DOKTER_POLI_GAJI lalu TABLE ACCESS BY INDEX ROWID (TC-07).
+-- Jika rencana TIDAK berubah, jelaskan penyebabnya di analisis, itu tetap temuan yang sah.
+
+EXPLAIN PLAN SET STATEMENT_ID = 'SESUDAH' FOR
 SELECT id_dokter, nama, gaji FROM dokter WHERE id_poli = 'P01' AND gaji >= 20000000;
-SELECT plan_table_output FROM TABLE(DBMS_XPLAN.DISPLAY);
-/* [SALIN RENCANA ASLI] Diharapkan: INDEX RANGE SCAN IDX_DOKTER_POLI_GAJI + TABLE ACCESS BY INDEX ROWID (TC-07) */
 
-/* ANALISIS (tulis ulang sendiri):
-   - Sebelum: full scan membaca ~10.030 baris, sesudah: hanya rentang indeks (id_poli='P01', gaji>=20jt).
-   - Jika predikat TIDAK selektif (mis. gaji > rata-rata, separuh baris), optimizer tetap memilih full scan karena
-     banyak akses ROWID lebih mahal dari pemindaian penuh, perubahan rencana tidak dijamin.
-   - Trade-off: setiap INSERT/UPDATE/DELETE pada dokter harus ikut memelihara dua indeks (PK dan indeks komposit),
-     UPDATE kolom gaji/id_poli lebih mahal karena entri indeks dipindah. Indeks juga memakan ruang.
-   - Tidak layak diindeks: kolom kardinalitas rendah (jenis_kelamin), kolom CLOB (keluhan, diagnosis, tindakan),
-     dan tabel kecil (poliklinik, obat). Oracle sudah membuat indeks otomatis untuk PK dan UNIQUE, tetapi tidak untuk FK. */
+SELECT plan_table_output FROM TABLE(DBMS_XPLAN.DISPLAY('PLAN_TABLE', 'SESUDAH', 'TYPICAL'));
 
--- Rencana untuk Q5-style (subquery per baris) - opsional dibandingkan
-EXPLAIN PLAN FOR
+/* TEMPEL KELUARAN ASLI RENCANA SESUDAH DI BAWAH INI (operasi, Cost, Rows, Bytes)
+   ...
+*/
+
+
+-- LANGKAH 5. Pemeriksaan TC-07: bandingkan operasi akses tabel dokter sebelum dan sesudah indeks.
+-- Hasil yang diharapkan: SEBELUM memuat TABLE ACCESS FULL, SESUDAH memuat INDEX RANGE SCAN.
+
+SELECT statement_id, id, operation, options, object_name, cost, cardinality
+FROM   plan_table
+WHERE  statement_id IN ('SEBELUM', 'SESUDAH')
+ORDER  BY statement_id DESC, id;
+
+
+-- LANGKAH 6. Pembanding: predikat TIDAK selektif (gaji di atas rata-rata, separuh lebih baris tabel cocok).
+-- Kebutuhan  : menunjukkan bahwa indeks bukan jaminan lebih cepat.
+-- Hasil yang diharapkan: optimizer tetap memilih TABLE ACCESS FULL karena ribuan akses ROWID acak lebih mahal.
+
+EXPLAIN PLAN SET STATEMENT_ID = 'TIDAK_SELEKTIF' FOR
+SELECT id_dokter, nama, gaji FROM dokter WHERE gaji > (SELECT AVG(gaji) FROM dokter);
+
+SELECT plan_table_output FROM TABLE(DBMS_XPLAN.DISPLAY('PLAN_TABLE', 'TIDAK_SELEKTIF', 'TYPICAL'));
+
+/* TEMPEL KELUARAN ASLI RENCANA TIDAK_SELEKTIF DI BAWAH INI
+   ...
+*/
+
+
+-- LANGKAH 7. Rencana pola Q5 (subquery per baris) setelah idx_kunjungan_id_dokter ada.
+-- Hasil yang diharapkan: INDEX RANGE SCAN IDX_KUNJUNGAN_ID_DOKTER untuk tiap dokter pada subquery COUNT.
+
+EXPLAIN PLAN SET STATEMENT_ID = 'Q5_SESUDAH' FOR
 SELECT d.nama, (SELECT COUNT(*) FROM kunjungan k WHERE k.id_dokter = d.id_dokter) AS jml
-FROM dokter d WHERE d.id_dokter BETWEEN 'D001' AND 'D100';
-SELECT plan_table_output FROM TABLE(DBMS_XPLAN.DISPLAY);
+FROM   dokter d
+WHERE  d.id_dokter BETWEEN 'D001' AND 'D100';
+
+SELECT plan_table_output FROM TABLE(DBMS_XPLAN.DISPLAY('PLAN_TABLE', 'Q5_SESUDAH', 'TYPICAL'));
+
+
+/* ANALISIS TRADE-OFF
+   1. Kecepatan baca: untuk predikat selektif (id_poli = P01 dan gaji >= 20 juta, 1 baris dari 10.100),
+      indeks komposit membuat Oracle masuk ke blok indeks P01 lalu berjalan hanya pada gaji besar,
+      sehingga tidak perlu membaca seluruh tabel.
+   2. Urutan kolom: id_poli (kesamaan) di depan dan gaji (rentang) di belakang. Urutan terbalik memaksa
+      pembacaan seluruh rentang gaji besar untuk semua poli.
+   3. Selektivitas: id_poli = P01 sendirian mengembalikan sekitar 20 persen baris (2.020 dari 10.100), tidak selektif.
+      Kombinasi dengan gaji >= 20 juta yang membuat indeks bermanfaat.
+   4. Predikat tidak selektif (LANGKAH 6): jika separuh baris tabel cocok, pemindaian penuh berurutan lebih murah
+      daripada ribuan akses ROWID acak, jadi optimizer tetap memilih full table scan.
+   5. Biaya tulis: setiap INSERT dan DELETE pada dokter harus memelihara semua indeks (PK, UNIQUE no_sip, indeks komposit).
+      UPDATE pada kolom gaji atau id_poli memindahkan entri indeks. Karena itu 10.000 baris bangkitan dimuat
+      sebelum indeks dibuat, dan indeks memakan ruang tambahan.
+   6. Tidak layak diindeks: kolom berkardinalitas rendah (jenis_kelamin, metode_bayar), kolom CLOB
+      (keluhan, diagnosis, tindakan), dan tabel kecil (poliklinik, obat).
+   7. Indeks kunjungan(id_dokter) berguna untuk join, Q3, dan Q5 karena FK tidak diindeks otomatis oleh Oracle.
+*/
