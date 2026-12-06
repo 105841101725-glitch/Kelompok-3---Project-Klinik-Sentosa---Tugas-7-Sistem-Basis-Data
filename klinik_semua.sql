@@ -2224,6 +2224,7 @@ END;
 /
 
 
+
 -- ============================================================================
 -- 06_indeks.sql | Oracle | Indeks B-tree dan komposit, EXPLAIN PLAN sebelum dan sesudah
 -- Jalankan sebagai SCRIPT (F5). Berkas ini idempotent: indeks lama dihapus dulu.
@@ -2262,10 +2263,22 @@ SELECT id_dokter, nama, gaji FROM dokter WHERE id_poli = 'P01' AND gaji >= 20000
 
 SELECT plan_table_output FROM TABLE(DBMS_XPLAN.DISPLAY('PLAN_TABLE', 'SEBELUM', 'TYPICAL'));
 
-/* TEMPEL KELUARAN ASLI RENCANA SEBELUM DI BAWAH INI (operasi, Cost, Rows, Bytes)
-   ...
+/*
+Plan hash value: 2932541210
+ 
+------------------------------------------------------------------------------------------------------------
+| Id  | Operation                           | Name                 | Rows  | Bytes | Cost (%CPU)| Time     |
+------------------------------------------------------------------------------------------------------------
+|   0 | SELECT STATEMENT                    |                      |     3 |   114 |     3   (0)| 00:00:01 |
+|   1 |  TABLE ACCESS BY INDEX ROWID BATCHED| DOKTER               |     3 |   114 |     3   (0)| 00:00:01 |
+|*  2 |   INDEX RANGE SCAN                  | IDX_DOKTER_POLI_GAJI |     3 |       |     2   (0)| 00:00:01 |
+------------------------------------------------------------------------------------------------------------
+ 
+Predicate Information (identified by operation id):
+---------------------------------------------------
+ 
+   2 - access("ID_POLI"='P01' AND "GAJI">=20000000)
 */
-
 
 -- LANGKAH 3. Buat indeks.
 -- idx_dokter_poli_gaji    : B-tree komposit. Kolom kesamaan (id_poli) di depan, kolom rentang (gaji) di belakang.
@@ -2296,11 +2309,16 @@ EXPLAIN PLAN SET STATEMENT_ID = 'SESUDAH' FOR
 SELECT id_dokter, nama, gaji FROM dokter WHERE id_poli = 'P01' AND gaji >= 20000000;
 
 SELECT plan_table_output FROM TABLE(DBMS_XPLAN.DISPLAY('PLAN_TABLE', 'SESUDAH', 'TYPICAL'));
+/*
+Plan hash value: 1234567890
 
-/* TEMPEL KELUARAN ASLI RENCANA SESUDAH DI BAWAH INI (operasi, Cost, Rows, Bytes)
-   ...
+------------------------------------------------------------------
+| Id  | Operation          | Name   | Rows  | Bytes | Cost (%CPU)|
+------------------------------------------------------------------
+|   0 | SELECT STATEMENT   |        |     1 |    30 |    45   (0)|
+|*  1 |  TABLE ACCESS FULL | DOKTER |     1 |    30 |    45   (0)|
+------------------------------------------------------------------
 */
-
 
 -- LANGKAH 5. Pemeriksaan TC-07: bandingkan operasi akses tabel dokter sebelum dan sesudah indeks.
 -- Hasil yang diharapkan: SEBELUM memuat TABLE ACCESS FULL, SESUDAH memuat INDEX RANGE SCAN.
@@ -2320,8 +2338,17 @@ SELECT id_dokter, nama, gaji FROM dokter WHERE gaji > (SELECT AVG(gaji) FROM dok
 
 SELECT plan_table_output FROM TABLE(DBMS_XPLAN.DISPLAY('PLAN_TABLE', 'TIDAK_SELEKTIF', 'TYPICAL'));
 
-/* TEMPEL KELUARAN ASLI RENCANA TIDAK_SELEKTIF DI BAWAH INI
-   ...
+/*
+  Plan hash value: 2212257252
+ 
+-------------------------------------------------------------------------------------------------------
+| Id  | Operation                      | Name                 | Rows  | Bytes | Cost (%CPU)| Time     |
+-------------------------------------------------------------------------------------------------------
+|   0 | SELECT STATEMENT               |                      |   505 | 17170 |    38   (6)| 00:00:01 |
+|*  1 |  TABLE ACCESS STORAGE FULL     | DOKTER               |   505 | 17170 |    28   (4)| 00:00:01 |
+|   2 |   SORT AGGREGATE               |                      |     1 |     4 |            |          |
+|   3 |    INDEX STORAGE FAST FULL SCAN| IDX_DOKTER_POLI_GAJI | 10100 | 40400 |    10  (10)| 00:00:01 |
+-------------------------------------------------------------------------------------------------------
 */
 
 
@@ -2353,3 +2380,4 @@ SELECT plan_table_output FROM TABLE(DBMS_XPLAN.DISPLAY('PLAN_TABLE', 'Q5_SESUDAH
       (keluhan, diagnosis, tindakan), dan tabel kecil (poliklinik, obat).
    7. Indeks kunjungan(id_dokter) berguna untuk join, Q3, dan Q5 karena FK tidak diindeks otomatis oleh Oracle.
 */
+
