@@ -196,156 +196,763 @@ GROUP  BY constraint_type, status, validated;
 | resep | 109 | [isi] |
 | detail_resep | ≈ 223 | [isi] |
 
-## 7. Daftar query dan analisis (`03_query.sql`)
+## 7. Daftar query dan analisis subquery (`03_query.sql`)
 
-| Q | Kebutuhan | Jenis subquery | Poin utama |
-|---|---|---|---|
-| Q1 | Dokter bergaji di atas rata-rata (10 teratas) | Baris tunggal di WHERE, independen | Jebakan ORA-01427 |
-| Q2 | Dokter bergaji melebihi **semua** dokter P02 | Baris jamak, `> ALL` | ALL vs ANY, subquery kosong |
-| Q3 | Poli tanpa kunjungan | Berkorelasi, `NOT EXISTS` | Jebakan `NOT IN` dengan NULL |
-| Q4 | Poli dengan rata-rata gaji di atas rata-rata klinik | Inline view di FROM + subquery di WHERE | Agregasi dua tingkat |
-| Q5 | Dokter beserta jumlah kunjungan (0 bila tidak ada) | Skalar berkorelasi di SELECT | `COUNT` himpunan kosong = 0 |
+> **Cara memakai berkas ini.** Ganti seluruh bagian 7 README lama dengan isi berkas ini. Salin juga blok SQL S1-S34 ke `03_query.sql` (setelah Q5) dengan label yang sama, supaya README dan skrip konsisten. Q1-Q5 tidak berubah dari versi sebelumnya.
+>
+> **Status.** Semua query ditulis dengan sintaks Oracle baku dan **belum dijalankan di Oracle APEX**. Angka berlabel *diharapkan* hanya diberikan bila bisa dihitung langsung dari data uji (misalnya 47 dokter tanpa kunjungan, 123 pembayaran, 109 resep). Selain itu kolom hasilnya diisi `[isi]` setelah dijalankan. Jangan menyesuaikan angka agar cocok dengan README ini.
 
-### Q1. Dokter bergaji di atas rata-rata
+Seluruh query memakai satu skema: `poliklinik`, `dokter`, `pasien`, `telepon_pasien`, `kunjungan`, `pembayaran`, `resep`, `detail_resep`, `obat`. Karena kolom `keluhan`, `diagnosis`, `tindakan` bertipe CLOB, kolom itu **tidak** dipakai di `GROUP BY`, `DISTINCT`, atau perbandingan.
 
-```sql
-SELECT d.id_dokter, d.nama, d.gaji
-FROM   dokter d
-WHERE  d.gaji > (SELECT AVG(gaji) FROM dokter)
-ORDER  BY d.gaji DESC, d.id_dokter
-FETCH FIRST 10 ROWS ONLY;
-```
+### 7.0 Ringkasan 39 query
 
-**Dekomposisi.** (1) Subquery menghitung `AVG(gaji)` semua dokter menjadi satu angka. (2) Query luar menyaring `gaji > angka itu`, mengurutkan, lalu memotong 10 baris.
+| Kelompok | Query | Jumlah |
+|---|---|---:|
+| Baris tunggal (WHERE, HAVING, SELECT) | Q1, Q4, S1-S6 | 8 |
+| Baris jamak (IN, NOT IN, ANY, ALL) dan jebakan NULL | Q2, S7-S11 | 6 |
+| Multi-kolom (pairwise) | S12, S13 | 2 |
+| Berkorelasi (WHERE, SELECT, ORDER BY) | Q5, S14-S17, S31 | 6 |
+| EXISTS / NOT EXISTS / pembagian relasional | Q3, S18-S21 | 5 |
+| Inline view (FROM) | S22-S24, S33 | 4 |
+| WITH, WITH rekursif, CROSS APPLY | S16, S25-S27 | 4 |
+| Subquery dalam DML | S28 | 1 |
+| Subquery dan operator himpunan / bersarang tiga tingkat | S29, S30 | 2 |
+| NULL pada subquery skalar, MEDIAN berkorelasi | S32, S34 | 2 |
 
-**Analisis.**
+Satu query bisa masuk lebih dari satu kelompok (misalnya S16 berkorelasi sekaligus memakai WITH). Detailnya ada di indeks bagian 7.4.
 
-- Subquery **independen**: tidak merujuk kolom query luar, jadi dievaluasi **satu kali** lalu hasilnya dipakai sebagai konstanta.
-- Operator `>` aman karena `AVG` tanpa `GROUP BY` selalu menghasilkan **tepat satu baris**. Bila subquery dibuat `GROUP BY id_poli`, hasilnya lima baris dan Oracle melempar `ORA-01427: single-row subquery returns more than one row`.
-- `ORDER BY d.gaji DESC, d.id_dokter` memakai kunci kedua sebagai *tie-breaker*, sehingga urutan 10 baris deterministik walaupun banyak dokter bergaji sama (gaji bangkitan hanya 6 nilai per poli). Tanpa tie-breaker, `FETCH FIRST` pada nilai seri bisa memberi baris berbeda tiap eksekusi.
-- `FETCH FIRST 10 ROWS ONLY` (Oracle 12c+) menggantikan pola lama `ROWNUM`. Operasi sortir seluruh baris yang lolos filter tetap terjadi, hanya hasilnya dipotong.
-- `AVG` mengabaikan NULL. Di sini kolom `gaji` NOT NULL, sehingga rata-rata dihitung atas semua 10.100 dokter.
+---
 
-**Hasil diharapkan.** 10 baris, urut gaji menurun: D070 (25.000.000), D071 (24.900.000), D068, D072, D076, D064, D065, D075, D067, D073 (23.500.000). Jumlah baris Q1 tanpa `FETCH FIRST` (kolom `jumlah_q1`): sekitar **4.750**, perkiraan dari rata-rata ≈ 10,19 juta. Hasil aktual: [isi].
+### 7.1 Q1-Q5 (tetap)
 
-**Pemeriksaan TC-03.** Kueri kedua membandingkan `jumlah_q1` dengan `jumlah_manual` (join ke tabel satu baris berisi rata-rata). Keduanya harus **sama** karena subquery dan join menyatakan hal yang sama. Hasil aktual: [isi].
+Isi Q1-Q5 sama seperti versi README sebelumnya (dekomposisi, analisis, dan hasil diharapkan). Ringkasnya:
 
-**Kemungkinan bentuk lain:** `CROSS JOIN` ke `(SELECT AVG(gaji) rata FROM dokter)` atau fungsi analitik `AVG(gaji) OVER ()` di inline view. Bentuk analitik membaca tabel sekali tetapi harus dibungkus subquery agar bisa difilter.
+| Q | Kebutuhan | Jenis subquery |
+|---|---|---|
+| Q1 | Dokter bergaji di atas rata-rata (10 teratas) | Baris tunggal di WHERE, independen |
+| Q2 | Dokter bergaji melebihi **semua** dokter P02 | Baris jamak, `> ALL` |
+| Q3 | Poli tanpa kunjungan | Berkorelasi, `NOT EXISTS` |
+| Q4 | Poli dengan rata-rata gaji di atas rata-rata klinik | Inline view + subquery di WHERE |
+| Q5 | Dokter beserta jumlah kunjungan (0 bila tidak ada) | Skalar berkorelasi di SELECT |
 
-### Q2. Gaji melebihi semua dokter Poli Anak
+---
+
+### 7.2 Query tambahan S1-S34
+
+#### A. Subquery baris tunggal
+
+**Konsep:** subquery dibandingkan dengan `=`, `>`, `<` sehingga harus menghasilkan **tepat satu baris dan satu kolom**. Lebih dari satu baris menimbulkan `ORA-01427`, nol baris menghasilkan NULL.
+
+##### S1. Dokter dengan gaji tertinggi di seluruh klinik
 
 ```sql
 SELECT d.id_dokter, d.nama, d.id_poli, d.gaji
 FROM   dokter d
-WHERE  d.gaji > ALL (SELECT gaji FROM dokter WHERE id_poli = 'P02')
-ORDER  BY d.gaji DESC;
+WHERE  d.gaji = (SELECT MAX(gaji) FROM dokter);
 ```
 
-**Dekomposisi.** (1) Subquery mengambil seluruh gaji dokter P02 (2.020 nilai, banyak baris). (2) Query luar hanya meloloskan dokter yang gajinya lebih besar daripada **setiap** nilai itu.
+- `MAX` tanpa `GROUP BY` selalu satu baris, jadi `=` aman.
+- Memakai `=` (bukan `>`) karena yang dicari nilai yang sama persis dengan maksimum. Bila beberapa dokter berbagi gaji maksimum, semuanya tampil.
+- Diharapkan D070 (25.000.000). Hasil aktual: [isi].
 
-**Analisis.**
-
-- `> ALL` setara `> (SELECT MAX(gaji) ...)`. Gaji tertinggi P02 adalah 18.000.000 (D030), sehingga hasilnya adalah semua dokter dengan gaji **di atas 18.000.000**. Bentuk `MAX` biasanya lebih cepat dibaca optimizer.
-- `> ANY` setara `> MIN`: lebih besar dari **minimal satu** nilai. Dengan gaji terendah P02 sekitar 6,5 juta, `> ANY` meloloskan hampir seluruh dokter. Perbedaannya mencolok, sehingga operator ini perlu dipilih sadar.
-- **Subquery kosong:** `> ALL` pada himpunan kosong bernilai TRUE untuk semua baris, sedangkan `> ANY` bernilai FALSE. Bila `'P02'` salah ketik, Q2 diam-diam mengembalikan **semua** dokter.
-- **NULL:** bila subquery memuat NULL, `> ALL` menjadi UNKNOWN dan tidak ada baris yang lolos. Di sini `gaji` NOT NULL sehingga aman.
-- `ORDER BY d.gaji DESC` tanpa tie-breaker. Dua dokter bergaji 18.800.000 (D061 dan D077) tampil di ujung dengan urutan yang tidak dijamin. Penambahan `, d.id_dokter` akan membuatnya stabil.
-- **Performa:** subquery independen dievaluasi sekali. Indeks komposit `(id_poli, gaji)` dari `06_indeks.sql` memungkinkan Oracle mengambil nilai gaji P02 dari indeks tanpa membaca tabel.
-
-**Hasil diharapkan.** **21 baris**: 20 dokter P04 (semuanya ≥ 18.800.000) dan D004 dari P01 (21.000.000). D070 di puncak. Tidak ada dokter bangkitan karena gaji bangkitan maksimum hanya 16,3 juta. Hasil aktual: [isi].
-
-### Q3. Poliklinik tanpa kunjungan
+##### S2. Selisih gaji dokter P04 terhadap rata-rata klinik (subquery skalar tak berkorelasi di SELECT)
 
 ```sql
-SELECT p.id_poli, p.nama_poli
+SELECT d.id_dokter, d.nama, d.gaji,
+       ROUND(d.gaji - (SELECT AVG(gaji) FROM dokter), 0) AS selisih_dari_rata_klinik
+FROM   dokter d
+WHERE  d.id_dokter BETWEEN 'D061' AND 'D080'
+ORDER  BY selisih_dari_rata_klinik DESC, d.id_dokter
+FETCH FIRST 5 ROWS ONLY;
+```
+
+- Subquery di daftar SELECT tidak merujuk query luar, jadi dievaluasi sekali lalu dipakai ulang di tiap baris.
+- Selisih negatif berarti di bawah rata-rata. Seluruh D061-D080 diperkirakan positif karena gaji P04 manual 18,8-25 juta. Hasil aktual: [isi].
+
+##### S3. Dokter manual bergaji tertinggi di setiap poli (perbaikan ORA-01427 dengan pairwise)
+
+```sql
+-- Bentuk berikut GAGAL dengan ORA-01427, subquery menghasilkan satu baris per poli:
+--   SELECT nama FROM dokter WHERE gaji = (SELECT MAX(gaji) FROM dokter GROUP BY id_poli)
+SELECT d.id_poli, d.id_dokter, d.nama, d.gaji
+FROM   dokter d
+WHERE  d.id_dokter BETWEEN 'D001' AND 'D100'
+  AND  (d.id_poli, d.gaji) IN (SELECT id_poli, MAX(gaji)
+                               FROM   dokter
+                               WHERE  id_dokter BETWEEN 'D001' AND 'D100'
+                               GROUP  BY id_poli)
+ORDER  BY d.id_poli;
+```
+
+- Dengan `GROUP BY id_poli`, subquery menghasilkan lima baris sehingga `=` gagal. Perbaikannya membandingkan **pasangan** `(id_poli, gaji)`.
+- Filter `D001-D100` ada di luar dan di dalam. Dokter bangkitan banyak yang bergaji sama (hanya 6 nilai per poli), sehingga tanpa filter hasilnya membengkak oleh seri.
+- Diharapkan satu baris per poli P01-P05 kecuali ada seri gaji maksimum. Hasil aktual: [isi].
+
+##### S4. Poli dengan kunjungan terbanyak (subquery di HAVING dengan fungsi grup bersarang)
+
+```sql
+SELECT d.id_poli, COUNT(*) AS jumlah_kunjungan
+FROM   kunjungan k
+JOIN   dokter d ON d.id_dokter = k.id_dokter
+GROUP  BY d.id_poli
+HAVING COUNT(*) = (SELECT MAX(COUNT(*))
+                   FROM   kunjungan k2
+                   JOIN   dokter d2 ON d2.id_dokter = k2.id_dokter
+                   GROUP  BY d2.id_poli);
+```
+
+- `HAVING` menyaring **setelah** pengelompokan, jadi bisa membandingkan agregat tiap grup dengan agregat global dari subquery.
+- `MAX(COUNT(*))` adalah fungsi grup bersarang khas Oracle. Subquery menghitung jumlah kunjungan per poli, lalu `MAX` mengambil yang terbesar.
+- Diharapkan P01 dengan 42 kunjungan (dari distribusi bagian 6). Hasil aktual: [isi].
+
+##### S5. Kunjungan pada tanggal terakhir yang tercatat
+
+```sql
+SELECT k.id_kunjungan, k.tgl_kunjungan, k.id_rmedis, k.id_dokter
+FROM   kunjungan k
+WHERE  k.tgl_kunjungan = (SELECT MAX(tgl_kunjungan) FROM kunjungan)
+ORDER  BY k.id_kunjungan;
+```
+
+- Seluruh kunjungan pada tanggal maksimum ikut tampil, bukan hanya satu. Itu sebabnya `=` dipakai, bukan `FETCH FIRST 1`.
+- Dari skrip, tanggal maksimum adalah 04-12-2026 (KJ2026-0011). Hasil aktual: [isi].
+
+##### S6. Pembayaran dengan biaya di atas rata-rata biaya konsultasi
+
+```sql
+SELECT b.id_pembayaran, b.biaya_konsultasi, b.metode_bayar, b.id_kunjungan
+FROM   pembayaran b
+WHERE  b.biaya_konsultasi > (SELECT AVG(biaya_konsultasi) FROM pembayaran)
+ORDER  BY b.biaya_konsultasi DESC, b.id_pembayaran
+FETCH FIRST 10 ROWS ONLY;
+```
+
+- Pola sama dengan Q1 tetapi pada tabel transaksi. Karena tarif seragam per poli (50.000 sampai 150.000), banyak baris bernilai sama dan `ORDER BY` kedua dipakai sebagai *tie-breaker* agar 10 baris stabil.
+- Hasil aktual: [isi].
+
+#### B. Subquery baris jamak (IN, NOT IN, ANY, ALL)
+
+**Konsep:** subquery mengembalikan banyak baris, sehingga dibandingkan dengan `IN`, `NOT IN`, `ANY`, atau `ALL`.
+
+##### S7. Pasien yang pernah berkunjung ke Poli Gigi
+
+```sql
+SELECT ps.id_rmedis, ps.nama_depan || ' ' || ps.nama_belakang AS pasien
+FROM   pasien ps
+WHERE  ps.id_rmedis IN (SELECT k.id_rmedis
+                        FROM   kunjungan k
+                        JOIN   dokter d ON d.id_dokter = k.id_dokter
+                        WHERE  d.id_poli = 'P03')
+ORDER  BY ps.id_rmedis;
+```
+
+- `IN` berperan sebagai *semi-join*: seorang pasien hanya muncul sekali walaupun kunjungan ke P03 berkali-kali. Join biasa akan menggandakan baris.
+- Hasil aktual: [isi].
+
+##### S8. Pasien yang belum pernah berkunjung (NOT IN dan NOT EXISTS)
+
+```sql
+SELECT 'NOT IN' AS cara, COUNT(*) AS pasien_belum_berkunjung
+FROM   pasien
+WHERE  id_rmedis NOT IN (SELECT id_rmedis FROM kunjungan)
+UNION ALL
+SELECT 'NOT EXISTS', COUNT(*)
+FROM   pasien ps
+WHERE  NOT EXISTS (SELECT 1 FROM kunjungan k WHERE k.id_rmedis = ps.id_rmedis);
+```
+
+- Dua angka harus sama. `kunjungan.id_rmedis` berstatus NOT NULL sehingga `NOT IN` kebetulan aman. Bila kolom itu pernah dibuat nullable, hasil `NOT IN` bisa menjadi nol baris (lihat S10).
+- Hasil aktual: [isi].
+
+##### S9. Obat yang harganya melebihi semua obat berbentuk sachet (`> ALL` dan `> ANY`)
+
+```sql
+SELECT '> ALL satuan sachet' AS kriteria, COUNT(*) AS jumlah_obat
+FROM   obat
+WHERE  harga > ALL (SELECT harga FROM obat WHERE satuan = 'sachet')
+UNION ALL
+SELECT '> ANY satuan sachet', COUNT(*)
+FROM   obat
+WHERE  harga > ANY (SELECT harga FROM obat WHERE satuan = 'sachet')
+UNION ALL
+SELECT 'setara > MAX sachet', COUNT(*)
+FROM   obat
+WHERE  harga > (SELECT MAX(harga) FROM obat WHERE satuan = 'sachet');
+```
+
+- Obat sachet hanya OB029 (2.500) dan OB030 (3.000). `> ALL` berarti lebih mahal dari 3.000, `> ANY` berarti lebih mahal dari 2.500. Baris pertama dan ketiga harus sama.
+- Subquery kosong: `> ALL` bernilai TRUE untuk semua baris, `> ANY` FALSE. Jika `'sachet'` salah ketik, baris pertama diam-diam menghitung semua obat.
+- Hasil aktual: [isi].
+
+##### S10. Jebakan NULL pada NOT IN
+
+```sql
+SELECT 'NOT IN, subquery mengandung NULL' AS cara, COUNT(*) AS poli_tanpa_dokter
+FROM   poliklinik
+WHERE  id_poli NOT IN (SELECT id_poli FROM dokter UNION ALL SELECT NULL FROM dual)
+UNION ALL
+SELECT 'NOT IN, NULL disaring', COUNT(*)
+FROM   poliklinik
+WHERE  id_poli NOT IN (SELECT id_poli FROM dokter WHERE id_poli IS NOT NULL)
+UNION ALL
+SELECT 'NOT EXISTS (kebal NULL)', COUNT(*)
 FROM   poliklinik p
-WHERE  NOT EXISTS (SELECT 1
-                   FROM   dokter d JOIN kunjungan k ON k.id_dokter = d.id_dokter
-                   WHERE  d.id_poli = p.id_poli)
+WHERE  NOT EXISTS (SELECT 1 FROM dokter d WHERE d.id_poli = p.id_poli);
+```
+
+- `x NOT IN (a, b, NULL)` setara `x <> a AND x <> b AND x <> NULL`. Bagian terakhir UNKNOWN sehingga seluruh kondisi tidak pernah TRUE.
+- Karena `dokter.id_poli` NOT NULL, NULL disuntikkan lewat `UNION ALL SELECT NULL FROM dual` untuk meniru kasus tabel yang kolomnya boleh NULL.
+- **Diharapkan 0, 1, 1** (satu-satunya poli tanpa dokter adalah P06). Hasil aktual: [isi].
+
+##### S11. IN, EXISTS, dan JOIN untuk pertanyaan yang sama
+
+```sql
+SELECT 'IN' AS cara, COUNT(*) AS dokter
+FROM   dokter d
+WHERE  d.id_dokter IN (SELECT id_dokter FROM kunjungan)
+UNION ALL
+SELECT 'EXISTS', COUNT(*)
+FROM   dokter d
+WHERE  EXISTS (SELECT 1 FROM kunjungan k WHERE k.id_dokter = d.id_dokter)
+UNION ALL
+SELECT 'JOIN + DISTINCT', COUNT(DISTINCT d.id_dokter)
+FROM   dokter d
+JOIN   kunjungan k ON k.id_dokter = d.id_dokter
+UNION ALL
+SELECT 'JOIN tanpa DISTINCT (baris ganda)', COUNT(*)
+FROM   dokter d
+JOIN   kunjungan k ON k.id_dokter = d.id_dokter;
+```
+
+- "Berapa dokter yang pernah menangani kunjungan?" Tiga bentuk pertama harus sama, bentuk keempat menghitung pasangan dokter-kunjungan.
+- **Diharapkan 53, 53, 53, 150** (dari data uji: 53 dokter berkunjungan, 150 kunjungan). Hasil aktual: [isi].
+
+#### C. Subquery multi-kolom (pairwise)
+
+##### S12. Kunjungan terakhir tiap pasien
+
+```sql
+SELECT ps.nama_depan || ' ' || ps.nama_belakang AS pasien,
+       k.tgl_kunjungan, k.id_dokter
+FROM   kunjungan k
+JOIN   pasien ps ON ps.id_rmedis = k.id_rmedis
+WHERE  (k.id_rmedis, k.tgl_kunjungan) IN (SELECT id_rmedis, MAX(tgl_kunjungan)
+                                          FROM   kunjungan
+                                          GROUP  BY id_rmedis)
+ORDER  BY k.tgl_kunjungan DESC, pasien
+FETCH FIRST 10 ROWS ONLY;
+```
+
+- Pasangan harus cocok pada baris subquery yang sama. Bila seorang pasien punya dua kunjungan pada tanggal terakhir yang sama, keduanya tampil.
+- Hasil aktual: [isi].
+
+##### S13. Berpasangan vs tidak berpasangan
+
+```sql
+SELECT 'Berpasangan: (pasien, tanggal) IN (...)' AS cara, COUNT(*) AS baris
+FROM   kunjungan
+WHERE  (id_rmedis, tgl_kunjungan) IN (SELECT id_rmedis, MAX(tgl_kunjungan)
+                                      FROM   kunjungan
+                                      GROUP  BY id_rmedis)
+UNION ALL
+SELECT 'Tidak berpasangan: pasien IN (...) AND tanggal IN (...)', COUNT(*)
+FROM   kunjungan
+WHERE  id_rmedis     IN (SELECT id_rmedis FROM kunjungan)
+  AND  tgl_kunjungan IN (SELECT MAX(tgl_kunjungan) FROM kunjungan GROUP BY id_rmedis);
+```
+
+- Bentuk tidak berpasangan mencocokkan kolom secara terpisah, sehingga ikut meloloskan kunjungan pasien lain yang kebetulan jatuh pada tanggal terakhir seseorang. Hitungannya **lebih besar atau sama** dengan bentuk berpasangan.
+- Hasil aktual: [isi].
+
+#### D. Subquery berkorelasi
+
+**Konsep:** subquery merujuk kolom query luar sehingga secara logika dievaluasi **per baris luar**.
+
+##### S14. Dokter bergaji di atas rata-rata poli-nya sendiri
+
+```sql
+SELECT d.id_poli, d.id_dokter, d.nama, d.gaji
+FROM   dokter d
+WHERE  d.gaji > (SELECT AVG(d2.gaji) FROM dokter d2 WHERE d2.id_poli = d.id_poli)
+ORDER  BY d.gaji DESC, d.id_dokter
+FETCH FIRST 10 ROWS ONLY;
+```
+
+- Berbeda dari Q1 yang membandingkan dengan rata-rata klinik, di sini pembandingnya rata-rata poli yang sama (korelasi lewat `d.id_poli`).
+- Hanya ada lima nilai `id_poli` yang berbeda, sehingga Oracle dapat memakai kembali hasil subquery (*scalar subquery caching*). Alternatif analitik: `AVG(gaji) OVER (PARTITION BY id_poli)` di inline view.
+- Hasil aktual: [isi].
+
+##### S15. Pasien yang kunjungannya di atas rata-rata kunjungan per pasien
+
+```sql
+SELECT ps.id_rmedis,
+       ps.nama_depan || ' ' || ps.nama_belakang AS pasien,
+       COUNT(*) AS jumlah_kunjungan
+FROM   kunjungan k
+JOIN   pasien ps ON ps.id_rmedis = k.id_rmedis
+GROUP  BY ps.id_rmedis, ps.nama_depan, ps.nama_belakang
+HAVING COUNT(*) > (SELECT AVG(COUNT(*)) FROM kunjungan GROUP BY id_rmedis)
+ORDER  BY jumlah_kunjungan DESC, ps.id_rmedis;
+```
+
+- Subquery menghitung kunjungan per pasien lalu merata-ratakannya (`AVG(COUNT(*))`). Pasien yang belum pernah berkunjung tidak masuk rata-rata karena tidak punya baris di `kunjungan`.
+- Hasil aktual: [isi].
+
+##### S16. Peringkat dokter: subquery berkorelasi vs `RANK()`
+
+```sql
+WITH per_dokter AS (
+  SELECT d.id_dokter, d.nama, COUNT(k.id_kunjungan) AS kunjungan
+  FROM   dokter d
+  LEFT   JOIN kunjungan k ON k.id_dokter = d.id_dokter
+  WHERE  d.id_dokter BETWEEN 'D001' AND 'D100'
+  GROUP  BY d.id_dokter, d.nama)
+SELECT pd.nama,
+       pd.kunjungan,
+       (SELECT COUNT(*) + 1 FROM per_dokter x WHERE x.kunjungan > pd.kunjungan) AS peringkat_subquery,
+       RANK() OVER (ORDER BY pd.kunjungan DESC)                                 AS peringkat_rank
+FROM   per_dokter pd
+ORDER  BY pd.kunjungan DESC, pd.nama
+FETCH FIRST 10 ROWS ONLY;
+```
+
+- "Peringkat = jumlah dokter yang kunjungannya lebih banyak dari saya, ditambah satu." Kedua kolom peringkat harus identik, termasuk perlakuan nilai seri.
+- `COUNT(k.id_kunjungan)` (bukan `COUNT(*)`) agar dokter tanpa kunjungan bernilai 0.
+- Diharapkan tiga dokter dengan 6 kunjungan di puncak (D022, D058, D059), semuanya peringkat 1. Hasil aktual: [isi].
+
+##### S17. Profil tiap poliklinik dengan beberapa subquery skalar berkorelasi
+
+```sql
+SELECT p.id_poli, p.nama_poli,
+       (SELECT COUNT(*) FROM dokter d WHERE d.id_poli = p.id_poli)               AS jumlah_dokter,
+       (SELECT COUNT(*)
+        FROM   kunjungan k JOIN dokter d ON d.id_dokter = k.id_dokter
+        WHERE  d.id_poli = p.id_poli)                                            AS jumlah_kunjungan,
+       (SELECT NVL(SUM(b.biaya_konsultasi), 0)
+        FROM   pembayaran b
+        JOIN   kunjungan k ON k.id_kunjungan = b.id_kunjungan
+        JOIN   dokter d    ON d.id_dokter = k.id_dokter
+        WHERE  d.id_poli = p.id_poli)                                            AS pendapatan_konsultasi
+FROM   poliklinik p
 ORDER  BY p.id_poli;
 ```
 
-**Dekomposisi.** (1) Untuk tiap baris `poliklinik`, subquery mencari pasangan dokter-kunjungan di poli itu. (2) `NOT EXISTS` meloloskan poli yang pencariannya kosong.
+- Tiap subquery harus mengembalikan satu nilai. `COUNT` himpunan kosong bernilai 0, sedangkan `SUM` himpunan kosong bernilai NULL, sehingga dibungkus `NVL`.
+- P05 dan P06 tetap tampil: P05 dengan 2.020 dokter dan 0 kunjungan, P06 dengan 0 dokter. Diharapkan jumlah kunjungan P01-P04 = 42, 32, 38, 38. Hasil aktual: [isi].
 
-**Analisis.**
-
-- Subquery **berkorelasi** (merujuk `p.id_poli`), jadi secara logika dievaluasi per baris poli. Hanya ada 6 poli sehingga murah. Oracle biasanya mengubahnya menjadi *anti-join*.
-- **Mengapa `NOT EXISTS`:** `NOT IN (SELECT ...)` menghasilkan nol baris bila subquery mengembalikan satu saja NULL. `NOT EXISTS` tidak terpengaruh NULL. Di skema ini `id_poli` di `dokter` NOT NULL sehingga `NOT IN` kebetulan aman, tetapi `NOT EXISTS` lebih tahan terhadap perubahan skema.
-- `SELECT 1` hanyalah konvensi, karena yang diuji adalah ada atau tidaknya baris, bukan isi kolom.
-- **Dua alasan poli bisa lolos:** P05 punya dokter tetapi tidak ada satu pun yang pernah dikunjungi, sedangkan P06 tidak punya dokter sama sekali. `NOT EXISTS` menangani keduanya dengan satu kondisi. Bentuk `INNER JOIN` dokter-kunjungan tidak akan pernah menampilkan keduanya, karena inner join hanya menampilkan yang berpasangan.
-- **Bentuk setara:** `LEFT JOIN ... WHERE k.id_kunjungan IS NULL` dengan rantai `poliklinik -> dokter -> kunjungan` dan `GROUP BY` untuk menghilangkan duplikat. Hasilnya sama tetapi lebih panjang.
-- **Performa:** indeks `kunjungan(id_dokter)` dan `dokter(id_poli)` (yang terakhir dilayani sisi kiri indeks komposit) membantu pencarian dalam subquery.
-
-**Hasil diharapkan.** **2 baris**: P05 Poli Mata dan P06 Poli THT. Hasil aktual: [isi].
-
-**Uji TC-04.** Setelah `INSERT INTO poliklinik VALUES ('P07','Poli Baru')`, jalankan Q3 lagi. P07 harus ikut muncul, lalu `ROLLBACK` atau `DELETE`. Ini membuktikan poli baru bisa dicatat sebelum ada dokter, yaitu anomali insert yang hilang setelah normalisasi. Hasil aktual: [isi].
-
-### Q4. Poliklinik dengan rata-rata gaji di atas rata-rata klinik
+##### S31. Subquery skalar di ORDER BY: dokter terurut menurut kunjungan tanpa menampilkannya
 
 ```sql
-SELECT p.nama_poli, r.jumlah_dokter, ROUND(r.rata_gaji,2) AS rata_gaji
-FROM   (SELECT id_poli, COUNT(*) AS jumlah_dokter, AVG(gaji) AS rata_gaji
-        FROM   dokter GROUP BY id_poli) r
-JOIN   poliklinik p ON p.id_poli = r.id_poli
-WHERE  r.rata_gaji > (SELECT AVG(gaji) FROM dokter)
-ORDER  BY r.rata_gaji DESC;
-```
-
-**Dekomposisi.** (1) Inline view `r` menghitung jumlah dan rata-rata gaji per poli. (2) `JOIN poliklinik` menambahkan nama. (3) Subquery di `WHERE` memberi pembanding global. Tiga langkah ini ditulis sebagai satu pernyataan tanpa menyalin angka rata-rata secara manual.
-
-**Analisis.**
-
-- Ada dua level agregasi: `GROUP BY id_poli` (per poli) dan `AVG` tanpa GROUP BY (global). Keduanya digabung tanpa tabel sementara.
-- **Rata-rata global adalah rata-rata semua dokter, bukan rata-rata dari rata-rata poli.** Poli yang banyak dokternya berbobot lebih besar. Karena tiap poli punya jumlah dokter hampir sama (2.020), selisihnya kecil di sini, tetapi pada data yang tidak seimbang hasilnya bisa berbeda. Pilihan ini perlu dinyatakan jelas.
-- **Poli tanpa dokter (P06) tidak muncul**, karena inline view hanya berisi poli yang punya baris di `dokter` dan perbandingannya `> rata-rata` tidak akan lolos untuk NULL. Ini sesuai pertanyaan, dan berbeda dengan `v_ringkasan_poliklinik` yang menampilkan P06 lewat `LEFT JOIN`.
-- **Bentuk alternatif tanpa inline view:** `GROUP BY id_poli HAVING AVG(gaji) > (SELECT AVG(gaji) FROM dokter)`, lalu `JOIN` nama. Hasilnya setara. Inline view dipilih agar agregasi dan penyaringan terpisah dan mudah dibaca.
-- **Performa:** satu kali `GROUP BY id_poli` atas 10.100 baris. Indeks komposit `(id_poli, gaji)` mencakup kedua kolom yang dibutuhkan, sehingga agregasi dapat dibaca dari indeks saja (*index fast full scan*) tanpa menyentuh tabel. Rata-rata global dihitung satu kali.
-
-**Hasil diharapkan.** **2 baris** (perkiraan dari rumus data): P05 Poli Mata (≈ 2.020 dokter, rata-rata ≈ 15,0 juta) dan P04 Poli Penyakit Dalam (≈ 2.020 dokter, rata-rata ≈ 11,8 juta). P01-P03 tidak muncul (rata-rata ≈ 6,8; 7,8; 9,6 juta, semuanya di bawah ≈ 10,19 juta). Hasil aktual: [isi].
-
-### Q5. Dokter beserta jumlah kunjungan
-
-```sql
-SELECT d.nama AS nama_dokter,
-       (SELECT COUNT(*) FROM kunjungan k WHERE k.id_dokter = d.id_dokter) AS jumlah_kunjungan
+SELECT d.id_dokter, d.nama
 FROM   dokter d
 WHERE  d.id_dokter BETWEEN 'D001' AND 'D100'
-ORDER  BY jumlah_kunjungan DESC, d.nama;
+ORDER  BY (SELECT COUNT(*) FROM kunjungan k WHERE k.id_dokter = d.id_dokter) DESC,
+          d.id_dokter
+FETCH FIRST 5 ROWS ONLY;
 ```
 
-**Dekomposisi.** (1) Untuk tiap dokter manual, subquery skalar menghitung kunjungannya. (2) Hasil diurutkan dari yang terbanyak.
+- Kunci urut boleh berupa ekspresi atau subquery yang tidak ada di daftar SELECT.
+- Hasil aktual: [isi].
 
-**Analisis.**
+#### E. EXISTS, NOT EXISTS, dan pembagian relasional
 
-- **Subquery skalar berkorelasi di `SELECT`**, harus mengembalikan tepat satu nilai. `COUNT(*)` pada himpunan kosong menghasilkan **0, bukan NULL**, sehingga dokter tanpa kunjungan otomatis tampil 0 tanpa `LEFT JOIN` dan tanpa `NVL`.
-- **Mengapa filter `BETWEEN 'D001' AND 'D100'`:** perbandingan teks urut leksikografis. Id bangkitan `DG00001` ... `DG10000` lebih besar dari `'D100'` (karakter kedua 'G' > '1'), sehingga hanya 100 dokter manual yang lolos, bukan 10.100 baris. Tanpa filter ini, hasil memuat 10.000 baris bernilai 0.
-- **Performa:** subquery dijalankan sekali per baris dokter (100 kali). Tanpa indeks, tiap eksekusi memindai seluruh tabel `kunjungan` (150 baris, murah). Tabel besar membuat pola ini lambat, sehingga `idx_kunjungan_id_dokter` dibuat di `06_indeks.sql`. Oracle juga menyimpan hasil subquery skalar pada nilai korelasi yang sama (*scalar subquery caching*), tetapi bukan untuk menggantikan indeks.
-- **Alternatif yang setara:** `LEFT JOIN kunjungan k ON k.id_dokter = d.id_dokter` lalu `GROUP BY d.id_dokter, d.nama` dengan `COUNT(k.id_kunjungan)`. Pakai `COUNT(k.id_kunjungan)`, **bukan** `COUNT(*)`, karena `COUNT(*)` menghitung baris hasil join yang minimal bernilai 1 untuk dokter tanpa kunjungan. `GROUP BY` memakai `id_dokter`, bukan hanya `nama`, agar dokter bernama sama tidak tergabung. Pada data besar, join + group sering lebih efisien daripada subquery per baris.
-- **Urutan seri:** `jumlah_kunjungan DESC, d.nama` bergantung pada pengurutan teks sesi (biasanya biner). Dengan pengurutan biner, `dr. Eko Wijaya, Sp.A` mendahului `drg. ...`.
+##### S18. Dokter yang pernah menangani resep berisi obat mahal (harga di atas 20.000)
 
-**Hasil diharapkan** (hasil hitungan manual dari 150 baris kunjungan):
+```sql
+SELECT d.id_dokter, d.nama
+FROM   dokter d
+WHERE  d.id_dokter BETWEEN 'D001' AND 'D100'
+  AND  EXISTS (SELECT 1
+               FROM   kunjungan k
+               JOIN   resep r         ON r.id_kunjungan = k.id_kunjungan
+               JOIN   detail_resep dr ON dr.id_resep = r.id_resep
+               JOIN   obat o          ON o.id_obat = dr.id_obat
+               WHERE  k.id_dokter = d.id_dokter
+                 AND  o.harga > 20000)
+ORDER  BY d.id_dokter;
+```
 
-| Jumlah kunjungan | Jumlah dokter | Contoh |
-|---:|---:|---|
-| 6 | 3 | D022 dr. Eko Wijaya Sp.A, D058 drg. Gilang Hakim, D059 drg. Nur Gunawan |
-| 5 | 3 | D013, D038, D065 |
-| 4 | 11 | |
-| 3 | 13 | |
-| 2 | 11 | |
-| 1 | 12 | |
-| 0 | **47** | |
+- `EXISTS` berhenti begitu menemukan satu baris cocok, jadi cocok untuk pertanyaan "pernah atau tidak" tanpa menghitung semuanya.
+- Obat berharga di atas 20.000 antara lain OB003, OB014, OB025, OB026, OB027. Hasil aktual: [isi].
 
-Total: 100 baris, 53 dokter berkunjungan, total kunjungan 150. Hasil aktual: [isi].
+##### S19. Kunjungan tanpa pembayaran dan tanpa resep
 
-### Perbandingan teknik subquery
+```sql
+SELECT 'Kunjungan tanpa pembayaran' AS kondisi, COUNT(*) AS jumlah
+FROM   kunjungan k
+WHERE  NOT EXISTS (SELECT 1 FROM pembayaran b WHERE b.id_kunjungan = k.id_kunjungan)
+UNION ALL
+SELECT 'Kunjungan tanpa resep', COUNT(*)
+FROM   kunjungan k
+WHERE  NOT EXISTS (SELECT 1 FROM resep r WHERE r.id_kunjungan = k.id_kunjungan);
+
+SELECT k.id_kunjungan, k.tgl_kunjungan, k.id_dokter
+FROM   kunjungan k
+WHERE  NOT EXISTS (SELECT 1 FROM pembayaran b WHERE b.id_kunjungan = k.id_kunjungan)
+ORDER  BY k.tgl_kunjungan, k.id_kunjungan
+FETCH FIRST 10 ROWS ONLY;
+```
+
+- Ini mengaudit relasi 1:0..1 antara kunjungan dan pembayaran: kunjungan yang belum tercatat pembayarannya.
+- **Diharapkan 27 dan 41** (150 - 123 pembayaran, 150 - 109 resep). Hasil aktual: [isi].
+
+##### S20. Pembagian relasional: pasien yang pernah berkunjung ke semua poli yang punya kunjungan
+
+```sql
+SELECT ps.id_rmedis, ps.nama_depan || ' ' || ps.nama_belakang AS pasien
+FROM   pasien ps
+WHERE  NOT EXISTS (
+         SELECT 1
+         FROM   poliklinik p
+         WHERE  EXISTS (SELECT 1
+                        FROM   dokter d JOIN kunjungan k ON k.id_dokter = d.id_dokter
+                        WHERE  d.id_poli = p.id_poli)
+           AND  NOT EXISTS (SELECT 1
+                            FROM   kunjungan k2
+                            JOIN   dokter d2 ON d2.id_dokter = k2.id_dokter
+                            WHERE  k2.id_rmedis = ps.id_rmedis
+                              AND  d2.id_poli = p.id_poli))
+ORDER  BY ps.id_rmedis;
+```
+
+- Dibaca: "tidak ada poli aktif yang belum pernah dikunjungi pasien ini". `NOT EXISTS` luar memeriksa daftar poli, `NOT EXISTS` dalam memeriksa kunjungan pasien pada poli itu.
+- Poli aktif hanya P01-P04. Pasien anak (RM00000086-100) dirancang untuk Poli Anak, sehingga hasil **mungkin kosong**. Itu sah dan perlu dijelaskan apa adanya.
+- Hasil aktual: [isi].
+
+##### S21. Obat yang tidak pernah diresepkan
+
+```sql
+SELECT o.id_obat, o.nama_obat, o.harga
+FROM   obat o
+WHERE  NOT EXISTS (SELECT 1 FROM detail_resep dr WHERE dr.id_obat = o.id_obat)
+ORDER  BY o.id_obat;
+```
+
+- Kandidat untuk evaluasi stok. `NOT EXISTS` dipilih karena tahan terhadap NULL (S10).
+- Hasil aktual: [isi].
+
+#### F. Inline view (subquery di FROM)
+
+##### S22. Rata-rata kunjungan per dokter di tiap poli (dua tingkat GROUP BY)
+
+```sql
+SELECT t.id_poli,
+       COUNT(*)                AS dokter,
+       SUM(t.jml)              AS total_kunjungan,
+       ROUND(AVG(t.jml), 2)    AS rata_per_dokter,
+       MAX(t.jml)              AS maks_satu_dokter
+FROM  (SELECT d.id_poli, d.id_dokter, COUNT(k.id_kunjungan) AS jml
+       FROM   dokter d
+       LEFT   JOIN kunjungan k ON k.id_dokter = d.id_dokter
+       WHERE  d.id_dokter BETWEEN 'D001' AND 'D100'
+       GROUP  BY d.id_poli, d.id_dokter) t
+GROUP  BY t.id_poli
+ORDER  BY t.id_poli;
+```
+
+- Dua tingkat agregasi (per dokter, lalu per poli) tidak bisa ditulis dalam satu `GROUP BY` tanpa fungsi grup bersarang.
+- **Diharapkan:** 20 dokter per poli, total kunjungan 42, 32, 38, 38, 0 untuk P01-P05 (jumlahnya 150), rata-rata 2,1; 1,6; 1,9; 1,9; 0. Hasil aktual: [isi].
+
+##### S23. Tiga dokter bergaji tertinggi per poli (top-N per grup)
+
+```sql
+SELECT id_poli, nama, gaji, urutan
+FROM  (SELECT d.id_poli, d.nama, d.gaji,
+              ROW_NUMBER() OVER (PARTITION BY d.id_poli
+                                 ORDER BY d.gaji DESC, d.id_dokter) AS urutan
+       FROM   dokter d
+       WHERE  d.id_dokter BETWEEN 'D001' AND 'D100')
+WHERE  urutan <= 3
+ORDER  BY id_poli, urutan;
+```
+
+- Fungsi analitik tidak boleh langsung di `WHERE`, sehingga dibungkus inline view lalu disaring di luar.
+- Diharapkan 15 baris (5 poli x 3). Hasil aktual: [isi].
+
+##### S24. Pendapatan per metode bayar dan persentasenya
+
+```sql
+SELECT b.metode_bayar,
+       COUNT(*)                     AS transaksi,
+       SUM(b.biaya_konsultasi)      AS total,
+       ROUND(100 * SUM(b.biaya_konsultasi)
+                 / (SELECT SUM(biaya_konsultasi) FROM pembayaran), 1) AS persen
+FROM   pembayaran b
+GROUP  BY b.metode_bayar
+ORDER  BY total DESC;
+```
+
+- Subquery skalar tak berkorelasi menjadi penyebut persentase, dievaluasi sekali. Alternatif: `SUM(SUM(...)) OVER ()`.
+- Jumlah `transaksi` keempat metode (TUNAI, DEBIT, QRIS, BPJS) harus 123, dan jumlah kolom `persen` sekitar 100. Hasil aktual: [isi].
+
+##### S33. Lima obat dengan jumlah resep terbanyak (top-N di inline view)
+
+```sql
+SELECT o.nama_obat, t.total_jumlah, t.kali_diresepkan
+FROM  (SELECT dr.id_obat,
+              SUM(dr.jumlah) AS total_jumlah,
+              COUNT(*)       AS kali_diresepkan
+       FROM   detail_resep dr
+       GROUP  BY dr.id_obat
+       ORDER  BY total_jumlah DESC, dr.id_obat
+       FETCH FIRST 5 ROWS ONLY) t
+JOIN   obat o ON o.id_obat = t.id_obat
+ORDER  BY t.total_jumlah DESC, o.id_obat;
+```
+
+- `ORDER BY ... FETCH FIRST` di dalam inline view memotong lima baris **sebelum** join ke `obat`, sehingga join hanya memproses lima baris.
+- Hasil aktual: [isi].
+
+#### G. WITH (subquery factoring), WITH rekursif, dan CROSS APPLY
+
+##### S25. WITH berantai: kunjungan dengan tagihan obat di atas rata-rata
+
+```sql
+WITH biaya_obat AS (
+  SELECT r.id_kunjungan, SUM(dr.jumlah * o.harga) AS total_obat
+  FROM   resep r
+  JOIN   detail_resep dr ON dr.id_resep = r.id_resep
+  JOIN   obat o          ON o.id_obat = dr.id_obat
+  GROUP  BY r.id_kunjungan),
+pembanding AS (
+  SELECT AVG(total_obat) AS rata_obat FROM biaya_obat)
+SELECT bo.id_kunjungan, bo.total_obat, ROUND(pb.rata_obat, 0) AS rata_semua_kunjungan
+FROM   biaya_obat bo
+CROSS  JOIN pembanding pb
+WHERE  bo.total_obat > pb.rata_obat
+ORDER  BY bo.total_obat DESC, bo.id_kunjungan
+FETCH FIRST 10 ROWS ONLY;
+```
+
+- CTE pertama menghitung nilai tiap kunjungan, CTE kedua memakai CTE pertama untuk membuat pembanding global. Setiap CTE dapat dirujuk oleh CTE sesudahnya.
+- `jumlah * harga` memakai harga obat saat ini (tabel tidak menyimpan harga historis), sehingga hasilnya perkiraan nilai resep.
+- Hasil aktual: [isi].
+
+##### S26. WITH rekursif: deret bulan lengkap sebagai kerangka laporan
+
+```sql
+WITH bulan (awal_bulan) AS (
+  SELECT DATE '2026-08-01' FROM dual
+  UNION ALL
+  SELECT ADD_MONTHS(awal_bulan, 1) FROM bulan WHERE awal_bulan < DATE '2026-12-01')
+SELECT TO_CHAR(b.awal_bulan, 'YYYY-MM') AS bulan,
+       NVL(m.jumlah, 0)                 AS kunjungan
+FROM   bulan b
+LEFT   JOIN (SELECT TRUNC(tgl_kunjungan, 'MM') AS awal_bulan, COUNT(*) AS jumlah
+             FROM   kunjungan
+             GROUP  BY TRUNC(tgl_kunjungan, 'MM')) m
+       ON m.awal_bulan = b.awal_bulan
+ORDER  BY b.awal_bulan;
+```
+
+- Bagian jangkar membuat 1 Agustus 2026, bagian rekursif menambah satu bulan sampai Desember. Daftar kolom `(awal_bulan)` wajib ditulis.
+- Data kunjungan mulai September, sehingga **Agustus muncul dengan nilai 0**. `GROUP BY` biasa akan melewatkan bulan itu. Jumlah keempat bulan lain harus 150.
+- Hasil aktual: [isi].
+
+##### S27. CROSS APPLY: tiga kunjungan terakhir untuk empat pasien tersering berkunjung
+
+```sql
+SELECT t.id_rmedis, t.pasien, x.tgl_kunjungan, x.dokter, x.id_poli
+FROM  (SELECT ps.id_rmedis,
+              ps.nama_depan || ' ' || ps.nama_belakang AS pasien
+       FROM   pasien ps
+       JOIN   kunjungan k ON k.id_rmedis = ps.id_rmedis
+       GROUP  BY ps.id_rmedis, ps.nama_depan, ps.nama_belakang
+       ORDER  BY COUNT(*) DESC, ps.id_rmedis
+       FETCH FIRST 4 ROWS ONLY) t
+CROSS  APPLY (SELECT k.tgl_kunjungan, d.nama AS dokter, d.id_poli
+              FROM   kunjungan k
+              JOIN   dokter d ON d.id_dokter = k.id_dokter
+              WHERE  k.id_rmedis = t.id_rmedis
+              ORDER  BY k.tgl_kunjungan DESC, k.id_kunjungan
+              FETCH FIRST 3 ROWS ONLY) x
+ORDER  BY t.pasien, x.tgl_kunjungan DESC;
+```
+
+- Inline view biasa tidak boleh merujuk tabel di sebelah kirinya. `CROSS APPLY` (Oracle 12c+) mengizinkannya, sehingga `FETCH FIRST 3` berlaku **per pasien**.
+- Hasil aktual: [isi].
+
+#### H. Subquery dalam DML
+
+##### S28. Tabel kerja: CREATE TABLE AS SELECT, UPDATE multi-kolom, DELETE dengan subquery
+
+```sql
+BEGIN
+  EXECUTE IMMEDIATE 'DROP TABLE dokter_rekap PURGE';
+EXCEPTION
+  WHEN OTHERS THEN
+    IF SQLCODE <> -942 THEN RAISE; END IF;
+END;
+/
+
+CREATE TABLE dokter_rekap AS
+SELECT id_dokter, nama, id_poli, 0 AS jumlah_kunjungan, CAST(NULL AS DATE) AS kunjungan_terakhir
+FROM   dokter
+WHERE  id_dokter BETWEEN 'D001' AND 'D100';
+
+UPDATE dokter_rekap r
+SET    (jumlah_kunjungan, kunjungan_terakhir) = (SELECT COUNT(*), MAX(k.tgl_kunjungan)
+                                                 FROM   kunjungan k
+                                                 WHERE  k.id_dokter = r.id_dokter);
+
+DELETE FROM dokter_rekap
+WHERE  id_dokter NOT IN (SELECT id_dokter FROM kunjungan);
+
+SELECT COUNT(*) AS dokter_tersisa, SUM(jumlah_kunjungan) AS total_kunjungan
+FROM   dokter_rekap;
+
+DROP TABLE dokter_rekap PURGE;
+```
+
+- Seluruh DML berjalan pada tabel kerja `dokter_rekap`, jadi data utama tidak tersentuh dan tabel dihapus di akhir.
+- `UPDATE ... SET (a, b) = (SELECT ...)` mengisi dua kolom dari satu subquery berkorelasi. `DELETE ... NOT IN (SELECT ...)` membuang dokter tanpa kunjungan (aman dari NULL karena `kunjungan.id_dokter` NOT NULL).
+- **Diharapkan 53 dokter tersisa dengan total 150 kunjungan.** Hasil aktual: [isi].
+
+#### I. Subquery dengan operator himpunan dan bersarang
+
+##### S29. Pasien P03 yang tidak pernah ke P01, dan pasien yang pernah ke P01 dan P02
+
+```sql
+SELECT ps.id_rmedis, ps.nama_depan || ' ' || ps.nama_belakang AS pasien
+FROM   pasien ps
+WHERE  ps.id_rmedis IN (SELECT k.id_rmedis FROM kunjungan k
+                        JOIN dokter d ON d.id_dokter = k.id_dokter WHERE d.id_poli = 'P03'
+                        MINUS
+                        SELECT k.id_rmedis FROM kunjungan k
+                        JOIN dokter d ON d.id_dokter = k.id_dokter WHERE d.id_poli = 'P01')
+ORDER  BY ps.id_rmedis;
+
+SELECT ps.id_rmedis, ps.nama_depan || ' ' || ps.nama_belakang AS pasien
+FROM   pasien ps
+WHERE  ps.id_rmedis IN (SELECT k.id_rmedis FROM kunjungan k
+                        JOIN dokter d ON d.id_dokter = k.id_dokter WHERE d.id_poli = 'P01'
+                        INTERSECT
+                        SELECT k.id_rmedis FROM kunjungan k
+                        JOIN dokter d ON d.id_dokter = k.id_dokter WHERE d.id_poli = 'P02')
+ORDER  BY ps.id_rmedis;
+```
+
+- `MINUS` menghasilkan selisih himpunan, `INTERSECT` irisan. Keduanya otomatis membuang duplikat, lalu hasilnya dipakai sebagai daftar `IN`.
+- Query kedua mungkin kosong bila pasien dewasa dan anak tidak pernah tumpang tindih. Hasil aktual: [isi].
+
+##### S30. Subquery bersarang tiga tingkat: obat yang pernah diresepkan untuk pasien tersering berkunjung
+
+```sql
+SELECT o.id_obat, o.nama_obat
+FROM   obat o
+WHERE  o.id_obat IN (SELECT dr.id_obat
+                     FROM   detail_resep dr
+                     WHERE  dr.id_resep IN (SELECT r.id_resep
+                                            FROM   resep r
+                                            WHERE  r.id_kunjungan IN
+                                                   (SELECT k.id_kunjungan
+                                                    FROM   kunjungan k
+                                                    WHERE  k.id_rmedis =
+                                                           (SELECT id_rmedis
+                                                            FROM   kunjungan
+                                                            GROUP  BY id_rmedis
+                                                            ORDER  BY COUNT(*) DESC, id_rmedis
+                                                            FETCH FIRST 1 ROW ONLY))))
+ORDER  BY o.id_obat;
+```
+
+- Dibaca dari dalam ke luar: pasien tersering, lalu kunjungannya, resepnya, rincian obatnya, dan terakhir nama obat.
+- Subquery baris tunggal di tingkat terdalam memakai `ORDER BY ... FETCH FIRST 1 ROW ONLY`. Di klausa WHERE, `ORDER BY` hanya sah bila disertai pembatas baris. Tanpa itu muncul `ORA-00907`.
+- Hasil aktual: [isi].
+
+#### J. Subquery skalar bernilai NULL dan MEDIAN berkorelasi
+
+##### S32. Subquery skalar kosong menghasilkan NULL, bukan galat
+
+```sql
+SELECT (SELECT nama_poli FROM poliklinik WHERE id_poli = 'P99')                    AS poli_p99,
+       NVL((SELECT nama_poli FROM poliklinik WHERE id_poli = 'P99'), '(tidak ada)') AS dengan_nvl,
+       NVL2((SELECT nama_poli FROM poliklinik WHERE id_poli = 'P01'), 'ada', 'tidak ada') AS poli_p01
+FROM   dual;
+
+SELECT p.id_poli, p.nama_poli,
+       NVL(TO_CHAR((SELECT MAX(k.tgl_kunjungan)
+                    FROM   kunjungan k JOIN dokter d ON d.id_dokter = k.id_dokter
+                    WHERE  d.id_poli = p.id_poli), 'DD/MM/YYYY'),
+           'belum ada kunjungan') AS kunjungan_terakhir
+FROM   poliklinik p
+ORDER  BY p.id_poli;
+```
+
+- Subquery skalar yang kosong menghasilkan NULL, berbeda dengan yang mengembalikan lebih dari satu baris (`ORA-01427`).
+- Hasil kedua: P05 dan P06 menampilkan "belum ada kunjungan", sedangkan P01-P04 menampilkan tanggal. Hasil aktual: [isi].
+
+##### S34. Dokter bergaji di atas median poli-nya (MEDIAN berkorelasi)
+
+```sql
+SELECT d.id_poli, COUNT(*) AS dokter_di_atas_median
+FROM   dokter d
+WHERE  d.gaji > (SELECT MEDIAN(d2.gaji) FROM dokter d2 WHERE d2.id_poli = d.id_poli)
+GROUP  BY d.id_poli
+ORDER  BY d.id_poli;
+```
+
+- Median lebih tahan terhadap pencilan daripada rata-rata (S14). Karena gaji bangkitan hanya 6 nilai per poli dan penuh seri, jumlah dokter di atas median jauh dari separuh. Itu efek distribusi data, bukan kesalahan query.
+- Hasil aktual: [isi].
+
+---
+
+### 7.3 Perbandingan teknik subquery
 
 | Teknik | Dipakai di | Kapan cocok | Risiko |
 |---|---|---|---|
-| Baris tunggal (`=`, `>`) | Q1, Q4 | Pembanding tunggal (rata-rata, maks) | ORA-01427 bila >1 baris |
-| Baris jamak (`ALL`/`ANY`/`IN`) | Q2 | Bandingkan dengan himpunan | Himpunan kosong (ALL TRUE) dan NULL |
-| Berkorelasi `NOT EXISTS` | Q3 | "Tidak punya pasangan" | Dievaluasi per baris luar |
-| Inline view (FROM) | Q4 | Agregasi bertingkat | Hasilnya tidak terindeks |
-| Skalar di SELECT | Q5 | Satu nilai tambahan per baris | Satu eksekusi per baris, harus 1 baris |
+| Baris tunggal (`=`, `>`, `<`) | Q1, Q4, S1, S2, S4-S6 | Pembanding tunggal (rata-rata, maksimum) | `ORA-01427` bila lebih dari satu baris |
+| `IN` / `NOT IN` | S7, S8, S10, S11 | Cocokkan dengan himpunan nilai | `NOT IN` + NULL = hasil kosong |
+| `ANY` / `ALL` | Q2, S9 | Bandingkan dengan seluruh himpunan | Subquery kosong, NULL |
+| Multi-kolom (pairwise) | S3, S12, S13 | Cocokkan dua kolom sekaligus | Bentuk tidak berpasangan memberi hasil lebih banyak |
+| Berkorelasi | Q3, Q5, S14-S17, S31 | Perbandingan terhadap grup yang sama | Dievaluasi per baris luar |
+| `EXISTS` / `NOT EXISTS` | Q3, S18-S21 | "Pernah / tidak pernah", anti-join | Salah menaruh korelasi |
+| Inline view (FROM) | Q4, S22-S24, S33 | Agregasi bertingkat, top-N | Hasilnya tidak terindeks |
+| `WITH` / rekursif | S16, S25, S26 | Hasil antara dipakai ulang, deret bulan | Rekursi tanpa kondisi henti |
+| `CROSS APPLY` | S27 | Top-N **per baris** kiri | Hanya Oracle 12c+ |
+| Dalam DML | S28 | Isi atau hapus berdasarkan tabel lain | Mengubah data, gunakan tabel kerja |
+| Subquery skalar | Q5, S2, S17, S24, S32 | Satu nilai tambahan per baris | Harus tepat satu baris, kosong menjadi NULL |
+
+### 7.4 Indeks jenis subquery ke nomor query
+
+| Jenis subquery | Query |
+|---|---|
+| Subquery baris tunggal | Q1, Q4, S1, S2, S4, S5, S6, S30 |
+| Subquery baris jamak (IN, ANY, ALL) | Q2, S7, S8, S9, S10, S11, S29, S30 |
+| Subquery multi-kolom (pairwise) | S3, S12, S13, S28 |
+| Subquery berkorelasi | Q3, Q5, S14, S16, S17, S18, S19, S20, S21, S27, S28, S31, S34 |
+| Subquery skalar di SELECT | Q5, S2, S16, S17, S24, S32 |
+| Subquery di HAVING | S4, S15 |
+| Subquery di ORDER BY | S31 |
+| `EXISTS` / `NOT EXISTS` | Q3, S8, S10, S11, S18, S19, S20, S21 |
+| Pembagian relasional | S20 |
+| Inline view (subquery di FROM) | Q4, S22, S23, S27, S33 |
+| `WITH` (subquery factoring) | S16, S25, S26 |
+| `WITH` rekursif | S26 |
+| `CROSS APPLY` | S27 |
+| Subquery dalam DML | S28 |
+| Subquery dengan `MINUS` / `INTERSECT` | S29 |
+| Subquery bersarang tiga tingkat atau lebih | S30 |
+| Subquery skalar kosong menjadi NULL | S32 |
+
+### 7.5 Pengujian tambahan untuk subquery
+
+| Kode | Yang diuji | Diharapkan | Hasil aktual |
+|---|---|---|---|
+| TC-08 | S11: keempat cara menghitung dokter berkunjungan | 53, 53, 53, dan 150 | [isi] |
+| TC-09 | S10: jebakan NULL pada NOT IN | 0, 1, 1 | [isi] |
+| TC-10 | S28: setelah DELETE, dokter tersisa dan total kunjungan | 53 dokter, 150 kunjungan | [isi] |
+| TC-11 | S22: jumlah total kunjungan semua poli | 150 | [isi] |
+| TC-12 | S19: kunjungan tanpa pembayaran dan tanpa resep | 27 dan 41 | [isi] |
+| TC-13 | S26: jumlah kunjungan September-Desember, dan Agustus bernilai 0 | 150, dan Agustus = 0 | [isi] |
+| TC-14 | S8: dua cara anti-join memberi angka sama | NOT IN = NOT EXISTS | [isi] |
+
+### 7.6 Catatan agar README jujur dan tidak melenceng
+
+- Jangan menyalin angka "diharapkan" tanpa menjalankan query. Jalankan, salin hasil asli ke `output/`, lalu tulis perbedaannya bila ada.
+- Hasil S3, S12, dan S34 sensitif terhadap nilai gaji atau tanggal yang sama. Bila hasil asli berbeda dari perkiraan, periksa dulu apakah penyebabnya seri (*tie*) sebelum menyimpulkan query salah.
+- Analisis di tiap query adalah draf. Tulis ulang dengan kata-katamu sendiri dan ubah bagian atribusi AI (bagian 15) sesuai kenyataan.
+- Perbarui juga bagian 2 (isi paket: `03_query.sql` kini memuat Q1-Q5 dan S1-S34), bagian 3 (hasil diharapkan skrip 03), dan bagian 16 (daftar isian: tambahkan hasil aktual S1-S34 dan TC-08 sampai TC-14).
 
 ## 8. View (`04_view.sql`)
 
