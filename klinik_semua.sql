@@ -2187,9 +2187,6 @@ FROM   v_ringkasan_poliklinik
 ORDER  BY id_poli;
 
 
--- ============================================================
--- BAGIAN: 05_dcl.sql
--- ============================================================
 -- 05_dcl.sql | Di apex.oracle.com (workspace gratis) CREATE USER/ROLE kemungkinan ditolak ORA-01031.
 -- Tiap perintah dibungkus agar skrip tetap berjalan, pesan hasilnya muncul lewat DBMS_OUTPUT. Salin ke komentar.
 BEGIN
@@ -2212,7 +2209,12 @@ END;
    (Oracle memakai ORA-00942, bukan 'insufficient privileges', agar tidak membocorkan keberadaan tabel)
    Lalu sebagai pemilik schema:  REVOKE SELECT ON v_dokter_publik FROM staf_admin,
    Login ulang staf_admin: SELECT dari v_dokter_publik -> ORA-00942 (ditolak).
-   [SALIN HASIL ASLI ATAU, jika CREATE USER ditolak, SALIN PESAN GALATNYA DAN NYATAKAN TC-06 TIDAK TERVERIFIKASI] */
+   Hasil eksekusi di apex.oracle.com:
+    CREATE USER: ORA-01031: insufficient privileges
+    GRANT SESSION: ORA-01031: insufficient privileges
+    GRANT SELECT: ORA-01917: user or role 'STAF_ADMIN' does not exist
+    REVOKE: ORA-01917: user or role 'STAF_ADMIN' does not exist
+    Status TC-06: Tidak dapat diverifikasi secara langsung karena pembatasan hak CREATE USER pada layanan cloud gratis apex.oracle.com. */
 
 BEGIN
   BEGIN EXECUTE IMMEDIATE 'REVOKE SELECT ON v_dokter_publik FROM staf_admin';
