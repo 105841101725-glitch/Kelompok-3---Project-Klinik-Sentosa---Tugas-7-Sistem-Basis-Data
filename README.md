@@ -198,10 +198,6 @@ GROUP  BY constraint_type, status, validated;
 
 ## 7. Daftar query dan analisis subquery (`03_query.sql`)
 
-> **Cara memakai berkas ini.** Ganti seluruh bagian 7 README lama dengan isi berkas ini. Salin juga blok SQL S1-S34 ke `03_query.sql` (setelah Q5) dengan label yang sama, supaya README dan skrip konsisten. Q1-Q5 tidak berubah dari versi sebelumnya.
->
-> **Status.** Semua query ditulis dengan sintaks Oracle baku dan **belum dijalankan di Oracle APEX**. Angka berlabel *diharapkan* hanya diberikan bila bisa dihitung langsung dari data uji (misalnya 47 dokter tanpa kunjungan, 123 pembayaran, 109 resep). Selain itu kolom hasilnya diisi `[isi]` setelah dijalankan. Jangan menyesuaikan angka agar cocok dengan README ini.
-
 Seluruh query memakai satu skema: `poliklinik`, `dokter`, `pasien`, `telepon_pasien`, `kunjungan`, `pembayaran`, `resep`, `detail_resep`, `obat`. Karena kolom `keluhan`, `diagnosis`, `tindakan` bertipe CLOB, kolom itu **tidak** dipakai di `GROUP BY`, `DISTINCT`, atau perbandingan.
 
 ### 7.0 Ringkasan 39 query
