@@ -6,17 +6,19 @@
 
 > **Status:** seluruh angka berlabel *diharapkan* di README ini dihitung dari isi skrip (data uji ditulis manual atau dibangkitkan dengan rumus tetap). Angka itu **belum dibandingkan dengan keluaran Oracle**. Kolom *Hasil aktual* dan semua tanda `[...]` harus diisi setelah skrip dijalankan (bagian 13 dan 16).
 
-## 1. Pemetaan nama (proyek klinik, bukan Kepegawaian)
+## 1. Domain dan istilah
 
-| Soal Kepegawaian | Padanan di proyek klinik |
-|---|---|
-| pegawai | dokter |
-| departemen | poliklinik |
-| proyek | obat |
-| penugasan | detail_resep / kunjungan |
-| v_pegawai_publik | v_dokter_publik |
-| v_ringkasan_departemen | v_ringkasan_poliklinik |
-| staf_hr | staf_admin |
+Proyek ini adalah basis data **klinik**: pasien datang berkunjung ke poliklinik, diperiksa dokter, membayar, dan menerima resep obat. Semua objek memakai istilah klinik.
+
+| Objek | Nama di proyek | Fungsi |
+|---|---|---|
+| Tabel tenaga medis | `dokter` | Subjek utama query (gaji, spesialisasi, poli) |
+| Tabel unit layanan | `poliklinik` | Pengelompokan dokter |
+| Tabel transaksi | `kunjungan`, `pembayaran`, `resep`, `detail_resep` | Aktivitas klinik |
+| Tabel referensi | `pasien`, `telepon_pasien`, `obat` | Data master |
+| View keamanan | `v_dokter_publik` | Daftar dokter tanpa kolom gaji |
+| View ringkasan | `v_ringkasan_poliklinik` | Rekap jumlah dokter dan gaji per poli |
+| User uji DCL | `staf_admin` | Staf administrasi dengan hak baca terbatas |
 
 Kolom `gaji` tidak ada pada ERD awal. Kolom ini ditambahkan ke `dokter` lewat `ALTER TABLE` di `01_ddl.sql`, karena Q1, Q2, Q4, view ringkasan, dan indeks komposit membutuhkannya.
 
