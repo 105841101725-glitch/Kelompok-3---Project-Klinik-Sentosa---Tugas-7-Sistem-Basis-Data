@@ -1,6 +1,12 @@
 # Tugas 7 - Subquery, View, dan Indeks (Basis Data Klinik)
 
-**Identitas:** [Nama - NIM]
+**Identitas:** [Kelompok 3 - Kelas 3A]
+               [Dwi Artika Devi - 105841100125]
+               [Priska Amalia Nurfadilah - 105841101725]
+               [Maratun Nazilah - 105841100725]
+               [Qarimah - 105841101825]
+               [Kaka Abdi Syalman - 105841101225]
+               [Adriansyah - 105841101925]
 
 **DBMS:** Oracle APEX 26.2.2 (workspace gratis apex.oracle.com, schema WKSP_PRISKA). Versi database: [isi dari `SELECT version_full FROM product_component_version;`]
 
