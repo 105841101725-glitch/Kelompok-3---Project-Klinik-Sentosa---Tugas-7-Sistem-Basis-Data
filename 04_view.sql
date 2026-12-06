@@ -41,7 +41,7 @@ COMMIT;
 -- Bukti non-updatable (KU-5): jalankan MANUAL di SQL Commands lalu salin galat aslinya ke bawah.
 --   UPDATE v_ringkasan_poliklinik SET jumlah_dokter = 99 WHERE id_poli = 'P01'
 --   Diharapkan: ORA-01732: data manipulation operation not legal on this view
---   GALAT ASLI: [SALIN DI SINI]
+--   GALAT ASLI: Error at line 1/8: ORA-01732: data manipulation operation not legal on this view
 --   Penyebab  : view memuat GROUP BY, fungsi agregat, dan join sehingga tidak ada pemetaan satu baris ke satu baris.
 
 -- ---------------------------------------------------------------------------
