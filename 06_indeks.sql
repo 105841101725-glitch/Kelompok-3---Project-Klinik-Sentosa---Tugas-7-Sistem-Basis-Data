@@ -36,9 +36,9 @@ SELECT id_dokter, nama, gaji FROM dokter WHERE id_poli = 'P01' AND gaji >= 20000
 
 SELECT plan_table_output FROM TABLE(DBMS_XPLAN.DISPLAY('PLAN_TABLE', 'SEBELUM', 'TYPICAL'));
 
-/* TEMPEL KELUARAN ASLI RENCANA SEBELUM DI BAWAH INI (operasi, Cost, Rows, Bytes)
-   ...
-*/
+
+---ID_DOKTER	NAMA	GAJI
+---D004	dr. Eka Anggraini	21000000
 
 
 -- LANGKAH 3. Buat indeks.
