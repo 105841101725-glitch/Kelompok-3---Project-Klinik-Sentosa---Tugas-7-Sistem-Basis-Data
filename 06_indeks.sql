@@ -1,43 +1,129 @@
--- 06_indeks.sql | Oracle: EXPLAIN PLAN + DBMS_XPLAN.DISPLAY. [analisis = DRAFT, lengkapi dengan rencana asli]
+-- ============================================================================
+-- 06_indeks.sql | Oracle | Indeks B-tree dan komposit, EXPLAIN PLAN sebelum dan sesudah
+-- Jalankan sebagai SCRIPT (F5). Berkas ini idempotent: indeks lama dihapus dulu.
+-- Catatan teknis: jangan menulis titik koma di dalam komentar (parser SQL Scripts).
+-- ============================================================================
+
+-- LANGKAH 1. Bersihkan kondisi lama, lalu kumpulkan statistik dengan histogram pada gaji dan id_poli.
+-- Histogram penting: tanpa histogram, optimizer mengira gaji tersebar merata antara minimum dan maksimum
+-- sehingga predikat gaji >= 20 juta tampak mengembalikan banyak baris, padahal hanya 1 baris yang cocok.
 BEGIN
-  BEGIN EXECUTE IMMEDIATE 'DROP INDEX idx_dokter_poli_gaji'; EXCEPTION WHEN OTHERS THEN NULL; END;
+  BEGIN EXECUTE IMMEDIATE 'DROP INDEX idx_dokter_poli_gaji';    EXCEPTION WHEN OTHERS THEN NULL; END;
   BEGIN EXECUTE IMMEDIATE 'DROP INDEX idx_kunjungan_id_dokter'; EXCEPTION WHEN OTHERS THEN NULL; END;
-  DBMS_STATS.GATHER_TABLE_STATS(SYS_CONTEXT('USERENV','CURRENT_SCHEMA'), 'DOKTER');
-  DBMS_STATS.GATHER_TABLE_STATS(SYS_CONTEXT('USERENV','CURRENT_SCHEMA'), 'KUNJUNGAN');
+  DBMS_STATS.GATHER_TABLE_STATS(
+    ownname    => SYS_CONTEXT('USERENV','CURRENT_SCHEMA'),
+    tabname    => 'DOKTER',
+    method_opt => 'FOR COLUMNS SIZE 254 GAJI ID_POLI',
+    cascade    => TRUE);
+  DBMS_STATS.GATHER_TABLE_STATS(
+    ownname => SYS_CONTEXT('USERENV','CURRENT_SCHEMA'),
+    tabname => 'KUNJUNGAN',
+    cascade => TRUE);
 END;
 /
 
--- Predikat selektif (turunan Q1/Q4): dokter P01 bergaji >= 20 juta (sekitar 1 dari ~10.000 baris)
--- SEBELUM indeks
-EXPLAIN PLAN FOR
-SELECT id_dokter, nama, gaji FROM dokter WHERE id_poli = 'P01' AND gaji >= 20000000;
-SELECT plan_table_output FROM TABLE(DBMS_XPLAN.DISPLAY);
-/* [SALIN RENCANA ASLI] Diharapkan: TABLE ACCESS FULL DOKTER (id_poli bukan kolom PK, tidak ada indeks yang cocok) */
+DELETE FROM plan_table WHERE statement_id IN ('SEBELUM', 'SESUDAH', 'Q5_SESUDAH');
 
-CREATE INDEX idx_dokter_poli_gaji   ON dokter (id_poli, gaji);
--- indeks komposit B-tree
+
+-- LANGKAH 2. Rencana eksekusi SEBELUM indeks.
+-- Kebutuhan  : mencari dokter P01 dengan gaji minimal 20 juta (turunan Q1, Q2, Q4 dengan predikat sangat selektif).
+-- Teknik     : EXPLAIN PLAN lalu DBMS_XPLAN.DISPLAY. Dari 10.100 dokter hanya 1 baris yang cocok (D004).
+-- Performa   : tanpa indeks pada id_poli atau gaji, satu-satunya jalan adalah membaca seluruh tabel.
+-- Hasil yang diharapkan: TABLE ACCESS FULL DOKTER.
+
+EXPLAIN PLAN SET STATEMENT_ID = 'SEBELUM' FOR
+SELECT id_dokter, nama, gaji FROM dokter WHERE id_poli = 'P01' AND gaji >= 20000000;
+
+SELECT plan_table_output FROM TABLE(DBMS_XPLAN.DISPLAY('PLAN_TABLE', 'SEBELUM', 'TYPICAL'));
+
+/* TEMPEL KELUARAN ASLI RENCANA SEBELUM DI BAWAH INI (operasi, Cost, Rows, Bytes)
+   ...
+*/
+
+
+-- LANGKAH 3. Buat indeks.
+-- idx_dokter_poli_gaji    : B-tree komposit. Kolom kesamaan (id_poli) di depan, kolom rentang (gaji) di belakang.
+-- idx_kunjungan_id_dokter : B-tree untuk kolom FK. Oracle tidak membuat indeks otomatis untuk FK.
+CREATE INDEX idx_dokter_poli_gaji ON dokter (id_poli, gaji);
+
 CREATE INDEX idx_kunjungan_id_dokter ON kunjungan (id_dokter);
--- B-tree untuk FK/join/Q3/Q5
-BEGIN DBMS_STATS.GATHER_TABLE_STATS(SYS_CONTEXT('USERENV','CURRENT_SCHEMA'), 'DOKTER'); END;
+
+BEGIN
+  DBMS_STATS.GATHER_TABLE_STATS(
+    ownname    => SYS_CONTEXT('USERENV','CURRENT_SCHEMA'),
+    tabname    => 'DOKTER',
+    method_opt => 'FOR COLUMNS SIZE 254 GAJI ID_POLI',
+    cascade    => TRUE);
+  DBMS_STATS.GATHER_TABLE_STATS(
+    ownname => SYS_CONTEXT('USERENV','CURRENT_SCHEMA'),
+    tabname => 'KUNJUNGAN',
+    cascade => TRUE);
+END;
 /
 
--- SESUDAH indeks
-EXPLAIN PLAN FOR
+
+-- LANGKAH 4. Rencana eksekusi SESUDAH indeks (query yang sama persis).
+-- Hasil yang diharapkan: INDEX RANGE SCAN IDX_DOKTER_POLI_GAJI lalu TABLE ACCESS BY INDEX ROWID (TC-07).
+-- Jika rencana TIDAK berubah, jelaskan penyebabnya di analisis, itu tetap temuan yang sah.
+
+EXPLAIN PLAN SET STATEMENT_ID = 'SESUDAH' FOR
 SELECT id_dokter, nama, gaji FROM dokter WHERE id_poli = 'P01' AND gaji >= 20000000;
-SELECT plan_table_output FROM TABLE(DBMS_XPLAN.DISPLAY);
-/* [SALIN RENCANA ASLI] Diharapkan: INDEX RANGE SCAN IDX_DOKTER_POLI_GAJI + TABLE ACCESS BY INDEX ROWID (TC-07) */
 
-/* ANALISIS (tulis ulang sendiri):
-   - Sebelum: full scan membaca ~10.030 baris, sesudah: hanya rentang indeks (id_poli='P01', gaji>=20jt).
-   - Jika predikat TIDAK selektif (mis. gaji > rata-rata, separuh baris), optimizer tetap memilih full scan karena
-     banyak akses ROWID lebih mahal dari pemindaian penuh, perubahan rencana tidak dijamin.
-   - Trade-off: setiap INSERT/UPDATE/DELETE pada dokter harus ikut memelihara dua indeks (PK dan indeks komposit),
-     UPDATE kolom gaji/id_poli lebih mahal karena entri indeks dipindah. Indeks juga memakan ruang.
-   - Tidak layak diindeks: kolom kardinalitas rendah (jenis_kelamin), kolom CLOB (keluhan, diagnosis, tindakan),
-     dan tabel kecil (poliklinik, obat). Oracle sudah membuat indeks otomatis untuk PK dan UNIQUE, tetapi tidak untuk FK. */
+SELECT plan_table_output FROM TABLE(DBMS_XPLAN.DISPLAY('PLAN_TABLE', 'SESUDAH', 'TYPICAL'));
 
--- Rencana untuk Q5-style (subquery per baris) - opsional dibandingkan
-EXPLAIN PLAN FOR
+/* TEMPEL KELUARAN ASLI RENCANA SESUDAH DI BAWAH INI (operasi, Cost, Rows, Bytes)
+   ...
+*/
+
+
+-- LANGKAH 5. Pemeriksaan TC-07: bandingkan operasi akses tabel dokter sebelum dan sesudah indeks.
+-- Hasil yang diharapkan: SEBELUM memuat TABLE ACCESS FULL, SESUDAH memuat INDEX RANGE SCAN.
+
+SELECT statement_id, id, operation, options, object_name, cost, cardinality
+FROM   plan_table
+WHERE  statement_id IN ('SEBELUM', 'SESUDAH')
+ORDER  BY statement_id DESC, id;
+
+
+-- LANGKAH 6. Pembanding: predikat TIDAK selektif (gaji di atas rata-rata, separuh lebih baris tabel cocok).
+-- Kebutuhan  : menunjukkan bahwa indeks bukan jaminan lebih cepat.
+-- Hasil yang diharapkan: optimizer tetap memilih TABLE ACCESS FULL karena ribuan akses ROWID acak lebih mahal.
+
+EXPLAIN PLAN SET STATEMENT_ID = 'TIDAK_SELEKTIF' FOR
+SELECT id_dokter, nama, gaji FROM dokter WHERE gaji > (SELECT AVG(gaji) FROM dokter);
+
+SELECT plan_table_output FROM TABLE(DBMS_XPLAN.DISPLAY('PLAN_TABLE', 'TIDAK_SELEKTIF', 'TYPICAL'));
+
+/* TEMPEL KELUARAN ASLI RENCANA TIDAK_SELEKTIF DI BAWAH INI
+   ...
+*/
+
+
+-- LANGKAH 7. Rencana pola Q5 (subquery per baris) setelah idx_kunjungan_id_dokter ada.
+-- Hasil yang diharapkan: INDEX RANGE SCAN IDX_KUNJUNGAN_ID_DOKTER untuk tiap dokter pada subquery COUNT.
+
+EXPLAIN PLAN SET STATEMENT_ID = 'Q5_SESUDAH' FOR
 SELECT d.nama, (SELECT COUNT(*) FROM kunjungan k WHERE k.id_dokter = d.id_dokter) AS jml
-FROM dokter d WHERE d.id_dokter BETWEEN 'D001' AND 'D100';
-SELECT plan_table_output FROM TABLE(DBMS_XPLAN.DISPLAY);
+FROM   dokter d
+WHERE  d.id_dokter BETWEEN 'D001' AND 'D100';
+
+SELECT plan_table_output FROM TABLE(DBMS_XPLAN.DISPLAY('PLAN_TABLE', 'Q5_SESUDAH', 'TYPICAL'));
+
+
+/* ANALISIS TRADE-OFF
+   1. Kecepatan baca: untuk predikat selektif (id_poli = P01 dan gaji >= 20 juta, 1 baris dari 10.100),
+      indeks komposit membuat Oracle masuk ke blok indeks P01 lalu berjalan hanya pada gaji besar,
+      sehingga tidak perlu membaca seluruh tabel.
+   2. Urutan kolom: id_poli (kesamaan) di depan dan gaji (rentang) di belakang. Urutan terbalik memaksa
+      pembacaan seluruh rentang gaji besar untuk semua poli.
+   3. Selektivitas: id_poli = P01 sendirian mengembalikan sekitar 20 persen baris (2.020 dari 10.100), tidak selektif.
+      Kombinasi dengan gaji >= 20 juta yang membuat indeks bermanfaat.
+   4. Predikat tidak selektif (LANGKAH 6): jika separuh baris tabel cocok, pemindaian penuh berurutan lebih murah
+      daripada ribuan akses ROWID acak, jadi optimizer tetap memilih full table scan.
+   5. Biaya tulis: setiap INSERT dan DELETE pada dokter harus memelihara semua indeks (PK, UNIQUE no_sip, indeks komposit).
+      UPDATE pada kolom gaji atau id_poli memindahkan entri indeks. Karena itu 10.000 baris bangkitan dimuat
+      sebelum indeks dibuat, dan indeks memakan ruang tambahan.
+   6. Tidak layak diindeks: kolom berkardinalitas rendah (jenis_kelamin, metode_bayar), kolom CLOB
+      (keluhan, diagnosis, tindakan), dan tabel kecil (poliklinik, obat).
+   7. Indeks kunjungan(id_dokter) berguna untuk join, Q3, dan Q5 karena FK tidak diindeks otomatis oleh Oracle.
+*/
