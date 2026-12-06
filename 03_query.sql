@@ -20,6 +20,7 @@
 -- Alternatif : CROSS JOIN ke (SELECT AVG(gaji) ...) atau AVG(gaji) OVER (), tetapi subquery paling ringkas dan nilainya dinamis.
 -- Performa   : subquery independen, dievaluasi 1 kali. ORDER BY memakai tie-breaker id_dokter agar urutan deterministik.
 -- Hasil yang diharapkan: 10 baris, urut gaji menurun, D070 (25.000.000) di puncak. Jumlah Q1 penuh sekitar 4.750.
+
 SELECT d.id_dokter, d.nama, d.gaji
 FROM   dokter d
 WHERE  d.gaji > (SELECT AVG(gaji) FROM dokter)
